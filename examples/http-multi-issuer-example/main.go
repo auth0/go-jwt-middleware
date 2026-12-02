@@ -79,9 +79,9 @@ func setupHandler(issuers []string, audience []string) http.Handler {
 func main() {
 	// Configure multiple issuers - tokens from any of these issuers will be accepted
 	issuers := []string{
-		"https://tenant1.auth0.com/",
-		"https://tenant2.auth0.com/",
-		"https://tenant3.auth0.com/",
+		"https://auth.brand-a.example.com/",
+		"https://auth.brand-b.example.com/",
+		"https://auth.brand-c.example.com/",
 		// Add more issuers as needed
 	}
 

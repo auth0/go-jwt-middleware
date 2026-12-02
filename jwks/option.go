@@ -196,10 +196,10 @@ func WithMultiIssuerHTTPClient(client *http.Client) MultiIssuerProviderOption {
 // This allows users to provide their own caching strategy (e.g., Redis-backed cache)
 // that will be used across all issuers.
 //
-// RECOMMENDED: Use this option when working with 100+ tenants/issuers to avoid memory
+// RECOMMENDED: Use this option when working with 100+ issuers to avoid memory
 // issues with the default in-memory cache. A distributed cache like Redis allows you
 // to share JWKS data across multiple application instances and provides better memory
-// management for large-scale multi-tenant applications.
+// management for applications with many issuers.
 //
 // Example:
 //

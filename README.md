@@ -646,9 +646,11 @@ orgID := validated.RegisteredClaims.OrgID
 
 Delegation chains are limited to 5 levels by default; a token whose `act` claim nests more actors than the limit is rejected with an `invalid_claims` validation error. You can change the limit with `validator.WithMaxActorChainDepth`.
 
-### Multiple Issuers (Multi-Tenant Support)
+### Multiple Issuers (Multiple Custom Domains)
 
-Accept JWTs from multiple issuers simultaneously - perfect for multi-tenant SaaS applications, domain migrations, or enterprise deployments.
+Accept JWTs from multiple issuers simultaneously, for example when one Auth0 tenant is served through several custom domains (Multiple Custom Domains, MCD) or while you migrate from an old domain to a new one.
+
+> **Single tenant limitation:** If your issuers are Auth0 domains, they must all be custom domains of the **same Auth0 tenant**. Connecting multiple Auth0 tenants to a single API is not supported.
 
 #### When to Use What
 
@@ -656,9 +658,9 @@ Choose the right issuer validation approach for your use case:
 
 | Approach | When to Use | Example Use Case |
 |----------|-------------|------------------|
-| **`WithIssuer`** (single) | You have one Auth0 tenant or identity provider | Simple API with single Auth0 tenant |
-| **`WithIssuers`** (static list) | You have a fixed set of issuers known at startup | - Small number of tenants (< 10)<br>- Rarely changing issuer list<br>- Domain migration (old + new) |
-| **`WithIssuersResolver`** (dynamic) | Issuers determined at request time from database/context | - Multi-tenant SaaS with 100s+ tenants<br>- Tenant-specific issuer configuration<br>- Dynamic tenant onboarding |
+| **`WithIssuer`** (single) | You have one Auth0 domain (canonical or custom) | Simple API with a single Auth0 domain |
+| **`WithIssuers`** (static list) | You have a fixed set of issuers known at startup | - Small, fixed set of issuers (< 10)<br>- Rarely changing issuer list<br>- Domain migration (old + new) |
+| **`WithIssuersResolver`** (dynamic) | Issuers determined at request time from database/context | - Many custom domains (for example one per brand)<br>- Per-brand or per-host issuer configuration<br>- Adding custom domains without a redeploy |
 
 **Performance Comparison:**
 
@@ -666,7 +668,7 @@ Choose the right issuer validation approach for your use case:
 - **Static Multiple**: ~1ms validation (in-memory list check, very fast)
 - **Dynamic Resolver**: ~1-5ms validation (with caching), ~10-20ms (cache miss with DB query)
 
-**💡 Recommendation:** Start with `WithIssuer` or `WithIssuers` if possible. Only use `WithIssuersResolver` if you need dynamic tenant-based resolution.
+**💡 Recommendation:** Start with `WithIssuer` or `WithIssuers` if possible. Only use `WithIssuersResolver` if you need dynamic, per-request resolution of your custom domains.
 
 #### Choosing the Right JWKS Provider
 
@@ -716,9 +718,9 @@ jwtValidator, err := validator.New(
 	validator.WithKeyFunc(provider.KeyFunc),
 	validator.WithAlgorithm(validator.RS256),
 	validator.WithIssuers([]string{  // Multiple issuers!
-		"https://tenant1.auth0.com/",
-		"https://tenant2.auth0.com/",
-		"https://tenant3.auth0.com/",
+		"https://auth.brand-a.example.com/",
+		"https://auth.brand-b.example.com/",
+		"https://auth.brand-c.example.com/",
 	}),
 	validator.WithAudience("your-api-identifier"),
 )
@@ -733,9 +735,9 @@ jwtValidator, err := validator.New(
 | `WithMultiIssuerCache` | Custom cache implementation (e.g., Redis) | In-memory |
 | `WithMaxProviders` | Maximum issuer providers to cache | 100 |
 
-#### Large-Scale Multi-Tenant (100+ Tenants)
+#### Large-Scale Setups (100+ Issuers)
 
-For applications with many tenants, use Redis and LRU eviction to manage memory:
+For applications with many issuers, use Redis and LRU eviction to manage memory:
 
 ```go
 // Create Redis cache (see examples/http-multi-issuer-redis-example)
@@ -754,23 +756,23 @@ provider, err := jwks.NewMultiIssuerProvider(
 jwtValidator, err := validator.New(
 	validator.WithKeyFunc(provider.KeyFunc),
 	validator.WithAlgorithm(validator.RS256),
-	validator.WithIssuers(allowedIssuers),  // Your tenant list
+	validator.WithIssuers(allowedIssuers),  // Your custom domain list
 	validator.WithAudience("your-api-identifier"),
 )
 ```
 
-**Why Redis for 100+ Tenants?**
+**Why Redis for 100+ Issuers?**
 - 📦 **Shared Cache**: JWKS data shared across multiple application instances
 - 💾 **Memory Efficiency**: Offload JWKS storage from application memory
 - 🔄 **Automatic Expiry**: Redis handles TTL and eviction
-- 📈 **Scalability**: Handles thousands of tenants without memory bloat
+- 📈 **Scalability**: Handles thousands of issuers without memory bloat
 
 #### Dynamic Issuer Resolution
 
-Determine allowed issuers at request time based on context (tenant ID, database, etc.):
+Determine allowed issuers at request time based on context (brand ID, database, etc.):
 
 ```go
-// For many tenants, use Redis and limit cached providers
+// For many brands, use Redis and limit cached providers
 provider, err := jwks.NewMultiIssuerProvider(
 	jwks.WithMultiIssuerCache(redisCache),  // Optional: Redis for JWKS caching
 	jwks.WithMaxProviders(500),             // Optional: LRU limit for memory control
@@ -780,22 +782,22 @@ jwtValidator, err := validator.New(
 	validator.WithKeyFunc(provider.KeyFunc),
 	validator.WithAlgorithm(validator.RS256),
 	validator.WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-		// Extract tenant from context (set by your middleware)
-		tenantID, _ := ctx.Value("tenant").(string)
+		// Extract brand from context (set by your middleware)
+		brandID, _ := ctx.Value("brand").(string)
 
 		// Check cache (user-managed caching for optimal performance)
-		if cached, found := cache.Get(tenantID); found {
+		if cached, found := cache.Get(brandID); found {
 			return cached, nil
 		}
 
-		// Query database for tenant's allowed issuers
-		issuers, err := database.GetIssuersForTenant(ctx, tenantID)
+		// Query database for brand's allowed issuers
+		issuers, err := database.GetIssuersForBrand(ctx, brandID)
 		if err != nil {
 			return nil, err
 		}
 
 		// Cache for 5 minutes
-		cache.Set(tenantID, issuers, 5*time.Minute)
+		cache.Set(brandID, issuers, 5*time.Minute)
 		return issuers, nil
 	}),
 	validator.WithAudience("your-api-identifier"),
@@ -809,10 +811,8 @@ jwtValidator, err := validator.New(
 - 🔄 **Thread-Safe**: Concurrent request handling with double-checked locking
 
 **Use Cases:**
-- Multi-tenant SaaS applications
+- Serving one Auth0 tenant through multiple custom domains (for example one per brand or region)
 - Domain migration (support old and new domains simultaneously)
-- Enterprise deployments with multiple Auth0 tenants
-- Connected accounts from different identity providers
 
 See the [multi-issuer examples](./examples/http-multi-issuer-example) for complete working code.
 
@@ -858,20 +858,20 @@ validator.WithIssuersResolver(func(ctx context.Context) ([]string, error) {
 })
 ```
 
-The resolver's `context.Context` does not automatically include HTTP request information. If your resolver needs request-derived values (such as the host or tenant ID), an upstream middleware must explicitly set them in the context before the JWT middleware runs. Without that, the context will only contain the unverified `iss` claim via `validator.IssuerFromContext`.
+The resolver's `context.Context` does not automatically include HTTP request information. If your resolver needs request-derived values (such as the host or brand ID), an upstream middleware must explicitly set them in the context before the JWT middleware runs. Without that, the context will only contain the unverified `iss` claim via `validator.IssuerFromContext`.
 
-For per-request filtering (e.g., tenant-scoped resolution), use trusted context values set by upstream middleware:
+For per-request filtering (e.g., brand-scoped resolution), use trusted context values set by upstream middleware:
 
 ```go
 validator.WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-    // tenantID must be set by a trusted upstream middleware,
+    // brandID must be set by a trusted upstream middleware,
     // not derived from the token or untrusted request headers.
-    tenantID, ok := ctx.Value(tenantContextKey).(string)
+    brandID, ok := ctx.Value(brandContextKey).(string)
     if !ok {
-        return nil, fmt.Errorf("missing tenant in context")
+        return nil, fmt.Errorf("missing brand in context")
     }
 
-    switch tenantID {
+    switch brandID {
     case "brand-a":
         return []string{
             "https://brand-a.auth.example.com/",
@@ -882,7 +882,7 @@ validator.WithIssuersResolver(func(ctx context.Context) ([]string, error) {
             "https://brand-b.auth.example.com/",
         }, nil
     default:
-        return nil, fmt.Errorf("unknown tenant: %s", tenantID)
+        return nil, fmt.Errorf("unknown brand: %s", brandID)
     }
 })
 ```
@@ -894,7 +894,7 @@ For complete working examples, check the [examples](./examples) directory:
 - **[http-example](./examples/http-example)** - Basic HTTP server with HMAC
 - **[http-jwks-example](./examples/http-jwks-example)** - Production setup with JWKS and Auth0
 - **[http-multi-issuer-example](./examples/http-multi-issuer-example)** - Multiple issuers with static list
-- **[http-multi-issuer-redis-example](./examples/http-multi-issuer-redis-example)** - Multi-tenant with Redis cache and LRU eviction
+- **[http-multi-issuer-redis-example](./examples/http-multi-issuer-redis-example)** - Many custom domains with Redis cache and LRU eviction
 - **[http-dynamic-issuer-example](./examples/http-dynamic-issuer-example)** - Dynamic issuer resolution with caching
 - **[http-dpop-example](./examples/http-dpop-example)** - DPoP support (allowed mode)
 - **[http-dpop-required](./examples/http-dpop-required)** - DPoP required mode

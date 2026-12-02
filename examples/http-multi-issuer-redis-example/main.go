@@ -17,7 +17,7 @@ import (
 )
 
 // RedisCache implements the jwks.Cache interface using Redis as the backing store.
-// This is useful for multi-tenant applications with 100+ issuers to avoid memory issues
+// This is useful for applications with 100+ issuers to avoid memory issues
 // with the default in-memory cache.
 type RedisCache struct {
 	client     *redis.Client
@@ -132,8 +132,8 @@ var handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 })
 
 func setupHandler(issuers []string, audience []string, redisCache *RedisCache) http.Handler {
-	// Use MultiIssuerProvider with Redis cache for large-scale multi-tenant applications
-	// IMPORTANT: For 100+ tenants, using a custom cache like Redis is strongly recommended
+	// Use MultiIssuerProvider with Redis cache for applications with many issuers
+	// IMPORTANT: For 100+ issuers, using a custom cache like Redis is strongly recommended
 	// to avoid memory issues with the default in-memory cache.
 	//
 	// Best practices:
@@ -173,7 +173,7 @@ func setupHandler(issuers []string, audience []string, redisCache *RedisCache) h
 
 func main() {
 	// Create Redis cache for JWKS
-	// IMPORTANT: This is recommended for applications with 100+ tenants/issuers
+	// IMPORTANT: This is recommended for applications with 100+ issuers
 	redisCache, err := NewRedisCache("localhost:6379", 15*time.Minute, nil)
 	if err != nil {
 		log.Fatalf("failed to create Redis cache: %v", err)
@@ -183,16 +183,16 @@ func main() {
 	// Configure multiple issuers - tokens from any of these issuers will be accepted
 	// With Redis cache, this scales to hundreds or thousands of issuers
 	issuers := []string{
-		"https://tenant1.auth0.com/",
-		"https://tenant2.auth0.com/",
-		"https://tenant3.auth0.com/",
+		"https://auth.brand-a.example.com/",
+		"https://auth.brand-b.example.com/",
+		"https://auth.brand-c.example.com/",
 		// Add as many issuers as needed - Redis handles the memory management
 	}
 
 	mainHandler := setupHandler(issuers, []string{"<your api identifier>"}, redisCache)
 
 	log.Println("Server listening on http://localhost:3000")
-	log.Println("Using Redis cache for JWKS (recommended for 100+ tenants)")
+	log.Println("Using Redis cache for JWKS (recommended for 100+ issuers)")
 	log.Printf("Accepting tokens from %d issuers", len(issuers))
 
 	if err := http.ListenAndServe("0.0.0.0:3000", mainHandler); err != nil {

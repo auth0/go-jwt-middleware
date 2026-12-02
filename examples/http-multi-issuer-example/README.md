@@ -1,12 +1,13 @@
 # Multi-Issuer JWT Validation Example
 
-This example demonstrates how to validate JWTs from multiple issuers (tenants) using a static list of allowed issuers.
+This example demonstrates how to validate JWTs from multiple issuers (custom domains of one Auth0 tenant) using a static list of allowed issuers.
 
 ## Use Cases
 
-- Multi-tenant SaaS applications accepting tokens from multiple customer tenants
+- Serving one Auth0 tenant through multiple custom domains (for example one per brand)
 - Domain migrations supporting both old and new domains simultaneously
-- Enterprise deployments handling multiple Auth0 tenants in a single API
+
+> **Single tenant limitation:** If your issuers are Auth0 domains, they must all be custom domains of the same Auth0 tenant. Connecting multiple Auth0 tenants to a single API is not supported.
 
 ## How It Works
 
@@ -14,15 +15,15 @@ This example uses the `MultiIssuerProvider` with a static list of allowed issuer
 
 ```go
 issuers := []string{
-    "https://tenant1.auth0.com/",
-    "https://tenant2.auth0.com/",
-    "https://tenant3.auth0.com/",
+    "https://auth.brand-a.example.com/",
+    "https://auth.brand-b.example.com/",
+    "https://auth.brand-c.example.com/",
 }
 
 provider, _ := jwks.NewMultiIssuerProvider(
     jwks.WithMultiIssuerCacheTTL(5*time.Minute),
     // Default: caches up to 100 issuers (LRU eviction)
-    // For 100+ tenants, consider Redis cache
+    // For 100+ issuers, consider Redis cache
 )
 
 jwtValidator, _ := validator.New(
@@ -44,17 +45,17 @@ jwtValidator, _ := validator.New(
 
 ## Scaling Recommendations
 
-- **1-100 tenants**: Default settings work well (maxProviders=100)
-- **100-1000 tenants**: Use Redis cache with `WithMultiIssuerCache()` and `WithMaxProviders(500)`
-- **1000+ tenants**: Redis cache + `WithMaxProviders(1000)`, monitor metrics
+- **1-100 issuers**: Default settings work well (maxProviders=100)
+- **100-1000 issuers**: Use Redis cache with `WithMultiIssuerCache()` and `WithMaxProviders(500)`
+- **1000+ issuers**: Redis cache + `WithMaxProviders(1000)`, monitor metrics
 
 ## Running the Example
 
 1. Update the issuer URLs and audience in `main.go`:
    ```go
    issuers := []string{
-       "https://your-tenant1.auth0.com/",
-       "https://your-tenant2.auth0.com/",
+       "https://auth.brand-a.example.com/",
+       "https://auth.brand-b.example.com/",
    }
    mainHandler := setupHandler(issuers, []string{"your-api-identifier"})
    ```
@@ -75,11 +76,11 @@ The API returns the validated claims including which issuer authenticated the to
 
 ```json
 {
-  "issuer": "https://tenant1.auth0.com/",
+  "issuer": "https://auth.brand-a.example.com/",
   "subject": "auth0|123456",
   "claims": {
     "RegisteredClaims": {
-      "Issuer": "https://tenant1.auth0.com/",
+      "Issuer": "https://auth.brand-a.example.com/",
       "Subject": "auth0|123456",
       "Audience": ["your-api-identifier"]
     }
@@ -89,4 +90,4 @@ The API returns the validated claims including which issuer authenticated the to
 
 ## For Dynamic Issuer Resolution
 
-If you need to determine issuers at runtime based on request context (e.g., from a database or tenant header), see the [dynamic-issuer-example](../http-dynamic-issuer-example/).
+If you need to determine issuers at runtime based on request context (e.g., from a database or brand header), see the [dynamic-issuer-example](../http-dynamic-issuer-example/).
