@@ -1,6 +1,7 @@
 package jwks
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -131,7 +132,29 @@ func fetchJWKS(ctx context.Context, client *http.Client, jwksURI string) (jwk.Se
 		return nil, fmt.Errorf("jwk.Fetch: failed to read response body for %q: %w", jwksURI, err)
 	}
 
-	return jwk.Parse(body, jwk.WithIgnoreParseError(true))
+	return parseSkippingUnparseableKeys(func(options ...jwk.ParseOption) (jwk.Set, error) {
+		return jwk.Parse(body, options...)
+	})
+}
+
+// parseSkippingUnparseableKeys parses a JWKS while skipping the keys that cannot be parsed.
+// If that leaves no key at all, the keys were all unusable, and the error of a regular parse
+// is returned, which is what happened before keys were skipped. A JWKS that has no keys at all
+// still results in an empty set.
+func parseSkippingUnparseableKeys(parse func(options ...jwk.ParseOption) (jwk.Set, error)) (jwk.Set, error) {
+	set, err := parse(jwk.WithIgnoreParseError(true))
+	if err != nil {
+		return nil, err
+	}
+	if set.Len() > 0 {
+		return set, nil
+	}
+
+	if _, err := parse(); err != nil {
+		return nil, err
+	}
+
+	return set, nil
 }
 
 // jwxCache wraps jwx's Cache to implement our Cache interface with proper concurrency handling.
@@ -267,7 +290,16 @@ func (c *jwxCache) fetchWithCacheControl(ctx context.Context, jwksURI string) (j
 	// Parse JWKS from response body. Keys that cannot be parsed, such as keys of a type
 	// that jwx does not support, are skipped so that they do not prevent the other keys
 	// in the set from being used.
-	set, err := jwk.ParseReader(limitedBody, jwk.WithIgnoreParseError(true))
+	var body bytes.Buffer
+	reader := io.TeeReader(limitedBody, &body)
+	first := true
+	set, err := parseSkippingUnparseableKeys(func(options ...jwk.ParseOption) (jwk.Set, error) {
+		if first {
+			first = false
+			return jwk.ParseReader(reader, options...)
+		}
+		return jwk.ParseReader(bytes.NewReader(body.Bytes()), options...)
+	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to parse JWKS: %w", err)
 	}
