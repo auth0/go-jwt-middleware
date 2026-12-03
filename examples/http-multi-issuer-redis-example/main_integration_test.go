@@ -119,18 +119,18 @@ func TestMultiIssuerRedisExample_BasicFlow(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	tenant2 := newMockOIDCServer(t, "")
-	defer tenant2.Close()
+	brandB := newMockOIDCServer(t, "")
+	defer brandB.Close()
 
-	issuers := []string{tenant1.Issuer, tenant2.Issuer}
+	issuers := []string{brandA.Issuer, brandB.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	token := tenant1.generateToken(t, "user123", "Tenant 1 User")
+	token := brandA.generateToken(t, "user123", "Brand A User")
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestMultiIssuerRedisExample_BasicFlow(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify response contains issuer and subject
-	assert.Contains(t, string(body), tenant1.Issuer)
+	assert.Contains(t, string(body), brandA.Issuer)
 	assert.Contains(t, string(body), "user123")
 }
 
@@ -160,15 +160,15 @@ func TestMultiIssuerRedisExample_CacheHit(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	token := tenant1.generateToken(t, "user123", "Test User")
+	token := brandA.generateToken(t, "user123", "Test User")
 
 	// First request - cache miss, fetches from OIDC server
 	req1, err := http.NewRequest(http.MethodGet, server.URL, nil)
@@ -182,7 +182,7 @@ func TestMultiIssuerRedisExample_CacheHit(t *testing.T) {
 
 	// Verify JWKS is now in Redis
 	ctx := context.Background()
-	jwksURI := tenant1.Issuer + ".well-known/jwks.json"
+	jwksURI := brandA.Issuer + ".well-known/jwks.json"
 	cached, err := redisClient.Get(ctx, jwksURI).Result()
 	require.NoError(t, err)
 	assert.NotEmpty(t, cached)
@@ -198,7 +198,7 @@ func TestMultiIssuerRedisExample_CacheHit(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp2.StatusCode)
 }
 
-func TestMultiIssuerRedisExample_MultipleTenants(t *testing.T) {
+func TestMultiIssuerRedisExample_MultipleBrands(t *testing.T) {
 	redisClient := setupTestRedis(t)
 	defer redisClient.Close()
 
@@ -208,23 +208,23 @@ func TestMultiIssuerRedisExample_MultipleTenants(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	tenant2 := newMockOIDCServer(t, "")
-	defer tenant2.Close()
+	brandB := newMockOIDCServer(t, "")
+	defer brandB.Close()
 
-	tenant3 := newMockOIDCServer(t, "")
-	defer tenant3.Close()
+	brandC := newMockOIDCServer(t, "")
+	defer brandC.Close()
 
-	issuers := []string{tenant1.Issuer, tenant2.Issuer, tenant3.Issuer}
+	issuers := []string{brandA.Issuer, brandB.Issuer, brandC.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	// Test all three tenants work and cache in Redis
-	for i, tenant := range []*mockOIDCServer{tenant1, tenant2, tenant3} {
-		token := tenant.generateToken(t, fmt.Sprintf("user%d", i), fmt.Sprintf("Tenant %d User", i+1))
+	// Test all three brands work and cache in Redis
+	for i, brand := range []*mockOIDCServer{brandA, brandB, brandC} {
+		token := brand.generateToken(t, fmt.Sprintf("user%d", i), fmt.Sprintf("Brand %d User", i+1))
 
 		req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 		require.NoError(t, err)
@@ -236,9 +236,9 @@ func TestMultiIssuerRedisExample_MultipleTenants(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 
-		// Verify each tenant's JWKS is cached in Redis
+		// Verify each issuer's JWKS is cached in Redis
 		ctx := context.Background()
-		jwksURI := tenant.Issuer + ".well-known/jwks.json"
+		jwksURI := brand.Issuer + ".well-known/jwks.json"
 		cached, err := redisClient.Get(ctx, jwksURI).Result()
 		require.NoError(t, err)
 		assert.NotEmpty(t, cached)
@@ -255,23 +255,23 @@ func TestMultiIssuerRedisExample_UnauthorizedIssuer(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	tenant2 := newMockOIDCServer(t, "")
-	defer tenant2.Close()
+	brandB := newMockOIDCServer(t, "")
+	defer brandB.Close()
 
-	unauthorizedTenant := newMockOIDCServer(t, "")
-	defer unauthorizedTenant.Close()
+	unauthorizedBrand := newMockOIDCServer(t, "")
+	defer unauthorizedBrand.Close()
 
-	// Only tenant1 and tenant2 are allowed
-	issuers := []string{tenant1.Issuer, tenant2.Issuer}
+	// Only brandA and brandB are allowed
+	issuers := []string{brandA.Issuer, brandB.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
 	// Token from unauthorized issuer
-	token := unauthorizedTenant.generateToken(t, "user999", "Unauthorized User")
+	token := unauthorizedBrand.generateToken(t, "user999", "Unauthorized User")
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
@@ -286,7 +286,7 @@ func TestMultiIssuerRedisExample_UnauthorizedIssuer(t *testing.T) {
 
 	// Verify unauthorized issuer's JWKS is NOT cached in Redis
 	ctx := context.Background()
-	jwksURI := unauthorizedTenant.Issuer + ".well-known/jwks.json"
+	jwksURI := unauthorizedBrand.Issuer + ".well-known/jwks.json"
 	_, err = redisClient.Get(ctx, jwksURI).Result()
 	assert.Equal(t, redis.Nil, err) // Should not exist in cache
 }
@@ -302,15 +302,15 @@ func TestMultiIssuerRedisExample_CacheExpiration(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	token := tenant1.generateToken(t, "user123", "Test User")
+	token := brandA.generateToken(t, "user123", "Test User")
 
 	// First request - cache JWKS
 	req1, err := http.NewRequest(http.MethodGet, server.URL, nil)
@@ -324,7 +324,7 @@ func TestMultiIssuerRedisExample_CacheExpiration(t *testing.T) {
 
 	// Verify JWKS is in Redis
 	ctx := context.Background()
-	jwksURI := tenant1.Issuer + ".well-known/jwks.json"
+	jwksURI := brandA.Issuer + ".well-known/jwks.json"
 	cached, err := redisClient.Get(ctx, jwksURI).Result()
 	require.NoError(t, err)
 	assert.NotEmpty(t, cached)
@@ -362,15 +362,15 @@ func TestMultiIssuerRedisExample_ConcurrentRequests(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	token := tenant1.generateToken(t, "user123", "Test User")
+	token := brandA.generateToken(t, "user123", "Test User")
 
 	// Send concurrent requests
 	const numRequests = 10
@@ -418,10 +418,10 @@ func TestMultiIssuerRedisExample_MissingToken(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
@@ -446,10 +446,10 @@ func TestMultiIssuerRedisExample_InvalidToken(t *testing.T) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience}, redisCache)
 	server := httptest.NewServer(handler)
 	defer server.Close()
