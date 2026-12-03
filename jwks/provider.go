@@ -96,13 +96,42 @@ func (p *Provider) KeyFunc(ctx context.Context) (any, error) {
 		}
 	}
 
-	// Fetch JWKS using jwx
-	set, err := jwk.Fetch(ctx, jwksURI.String(), jwk.WithHTTPClient(p.Client))
+	// Fetch JWKS
+	set, err := fetchJWKS(ctx, p.Client, jwksURI.String())
 	if err != nil {
 		return nil, fmt.Errorf("could not fetch JWKS: %w", err)
 	}
 
 	return set, nil
+}
+
+// fetchJWKS fetches and parses the JWKS at the given URI. It does what jwk.Fetch does, except
+// that keys that cannot be parsed, such as keys of a type that jwx does not support, are skipped
+// so that they do not prevent the other keys in the set from being used. jwk.Fetch cannot be
+// configured to do this. The error messages are the ones jwk.Fetch returns, so that code matching
+// on them keeps working.
+func fetchJWKS(ctx context.Context, client *http.Client, jwksURI string) (jwk.Set, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
+	if err != nil {
+		return nil, fmt.Errorf("jwk.Fetch: failed to create new request: %w", err)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("jwk.Fetch: request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("jwk.Fetch: request returned status %d, expected 200", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("jwk.Fetch: failed to read response body for %q: %w", jwksURI, err)
+	}
+
+	return jwk.Parse(body, jwk.WithIgnoreParseError(true))
 }
 
 // jwxCache wraps jwx's Cache to implement our Cache interface with proper concurrency handling.
@@ -235,8 +264,10 @@ func (c *jwxCache) fetchWithCacheControl(ctx context.Context, jwksURI string) (j
 	// 1MB is generous for JWKS (typically <10KB)
 	limitedBody := io.LimitReader(resp.Body, 1*1024*1024)
 
-	// Parse JWKS from response body
-	set, err := jwk.ParseReader(limitedBody)
+	// Parse JWKS from response body. Keys that cannot be parsed, such as keys of a type
+	// that jwx does not support, are skipped so that they do not prevent the other keys
+	// in the set from being used.
+	set, err := jwk.ParseReader(limitedBody, jwk.WithIgnoreParseError(true))
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to parse JWKS: %w", err)
 	}
