@@ -146,9 +146,9 @@ func fetchJWKS(ctx context.Context, client *http.Client, jwksURI string) (jwk.Se
 // returned, the error is the one of the original parse, as before keys were left out. This also
 // keeps the key index in that error pointing into the JWKS as it was received.
 //
-// Leaving keys out can reduce the set to a single key. With validator.WithUseDefault(true), which
-// the validator enables, that key then verifies tokens that have no "kid". The signature still has
-// to verify.
+// Leaving keys out can reduce the set to a single key. The validator passes
+// jws.WithUseDefault(true) when it verifies against a set, so that key then verifies tokens that
+// have no "kid". The signature still has to verify.
 func parseJWKS(body []byte, parse func([]byte) (jwk.Set, error)) (jwk.Set, error) {
 	set, err := parse(body)
 	if err == nil {

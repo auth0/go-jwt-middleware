@@ -1816,7 +1816,7 @@ func TestProvider_FetchErrorMessagesAreUnchanged(t *testing.T) {
 }
 
 // TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID documents that, when keys are left
-// out and a single key remains, that key verifies tokens that have no "kid" (the validator uses
+// out and a single key remains, that key verifies tokens that have no "kid" (the validator passes
 // jws.WithUseDefault(true)). The signature still has to verify.
 func TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID(t *testing.T) {
 	newKeyWithoutKeyID := func(t *testing.T) jwk.Key {
