@@ -225,7 +225,9 @@ func keysMember(body []byte) ([]json.RawMessage, bool) {
 			continue
 		}
 
-		var skipped json.RawMessage
+		// Decoded the way jwx decodes the other members, so that a value jwx rejects, such as a
+		// number that does not fit a float64, is not skipped over here.
+		var skipped any
 		if err := dec.Decode(&skipped); err != nil {
 			return nil, false
 		}

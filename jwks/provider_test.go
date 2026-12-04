@@ -1722,6 +1722,10 @@ func TestParseJWKS_NothingToLeaveOut(t *testing.T) {
 		"a document cut off after another member":          `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"x":1`,
 		"a document cut off before keys":                   `{"x":1,"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]`,
 		"a document cut off after keys and trailing space": "{\"keys\":[{\"kty\":\"XYZ\"},{\"kty\":\"oct\",\"k\":\"AQAB\"}] \n",
+		"a stray bracket after keys":                       `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]]`,
+		"a number that is out of range before keys":        `{"x":1e400,"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"a number that is out of range after keys":         `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"x":1e400}`,
+		"a number that is out of range in a member":        `{"x":{"y":[-1e999]},"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
 		"a key that is malformed, after an unknown type":   `{"keys":[{"kty":"XYZ"},{"kty":"RSA","n":"AQAB"},{"kty":"oct","k":"AQAB"}]}`,
 	}
 
