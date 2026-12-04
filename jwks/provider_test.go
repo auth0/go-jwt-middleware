@@ -1701,16 +1701,24 @@ func TestProviders_StillFailOnKeysOfASupportedTypeThatAreMalformed(t *testing.T)
 }
 
 // TestParseJWKS_NothingToLeaveOut verifies that a JWKS that does not parse, and from which there
-// is no key of an unsupported type to leave out, returns the original parse error.
+// is no key of an unsupported type to leave out (or that cannot be filtered safely, or that fails
+// for another reason once the keys are left out), returns the original parse error. That error's
+// key index then points into the JWKS as it was received.
 func TestParseJWKS_NothingToLeaveOut(t *testing.T) {
 	tests := map[string]string{
-		"a document that is not JSON":        `not json`,
-		"a document that is not an object":   `[]`,
-		"a document without a keys member":   `{"kid":"a"}`,
-		"a keys member that is not a list":   `{"keys":"a"}`,
-		"only keys of a supported type":      `{"keys":[{"kty":"RSA","kid":"a"}]}`,
-		"a key set with a malformed RSA key": `{"keys":[{"kty":"RSA","kid":"a","n":"AQAB"}]}`,
-		"a kty that is not a string":         `{"keys":[{"kty":7,"kid":"a"}]}`,
+		"a document that is not JSON":                    `not json`,
+		"a document that is not an object":               `[]`,
+		"a document without a keys member":               `{"kid":"a"}`,
+		"a keys member that is not a list":               `{"keys":"a"}`,
+		"only keys of a supported type":                  `{"keys":[{"kty":"RSA","kid":"a"}]}`,
+		"a key set with a malformed RSA key":             `{"keys":[{"kty":"RSA","kid":"a","n":"AQAB"}]}`,
+		"a kty that is not a string":                     `{"keys":[{"kty":7,"kid":"a"}]}`,
+		"only an empty kty":                              `{"keys":[{"kty":"","kid":"a"}]}`,
+		"an empty kty next to an unknown":                `{"keys":[{"kty":"","kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"a null kty next to an unknown":                  `{"keys":[{"kty":null,"kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"keys present twice":                             `{"keys":[{"kty":"RSA","n":"AQAB"}],"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"keys present twice, malformed last":             `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"keys":[{"kty":"RSA","n":"AQAB"}]}`,
+		"a key that is malformed, after an unknown type": `{"keys":[{"kty":"XYZ"},{"kty":"RSA","n":"AQAB"},{"kty":"oct","k":"AQAB"}]}`,
 	}
 
 	for name, body := range tests {
@@ -1805,4 +1813,47 @@ func TestProvider_FetchErrorMessagesAreUnchanged(t *testing.T) {
 	_, err = provider.KeyFunc(context.Background())
 	require.Error(t, err)
 	assert.Equal(t, "could not fetch JWKS: jwk.Fetch: request returned status 500, expected 200", err.Error())
+}
+
+// TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID documents that, when keys are left
+// out and a single key remains, that key verifies tokens that have no "kid" (the validator uses
+// jws.WithUseDefault(true)). The signature still has to verify.
+func TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID(t *testing.T) {
+	newKeyWithoutKeyID := func(t *testing.T) jwk.Key {
+		t.Helper()
+		privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		require.NoError(t, err)
+		key, err := jwk.Import(privateKey)
+		require.NoError(t, err)
+		return key
+	}
+
+	signingKey := newKeyWithoutKeyID(t)
+	publicKey, err := jwk.PublicKeyOf(signingKey)
+	require.NoError(t, err)
+	publicKeyJSON, err := json.Marshal(publicKey)
+	require.NoError(t, err)
+
+	server := newJWKSServer(t, serveJWKS(fmt.Sprintf(`{"keys":[{"kty":"XYZ","kid":"unknown-key"},%s]}`, publicKeyJSON)))
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	validToken := signTestToken(t, server.URL, signingKey)
+	otherKeyToken := signTestToken(t, server.URL, newKeyWithoutKeyID(t))
+
+	for name, keyFunc := range keyFuncsFor(t, issuerURL) {
+		t.Run(name+" accepts a token without a kid that is signed with the remaining key", func(t *testing.T) {
+			v := newTestValidator(t, server.URL, keyFunc)
+
+			_, err := v.ValidateToken(context.Background(), validToken)
+			require.NoError(t, err)
+		})
+
+		t.Run(name+" rejects a token without a kid that is signed with another key", func(t *testing.T) {
+			v := newTestValidator(t, server.URL, keyFunc)
+
+			_, err := v.ValidateToken(context.Background(), otherKeyToken)
+			require.Error(t, err)
+		})
+	}
 }
