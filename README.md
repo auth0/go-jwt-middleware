@@ -494,6 +494,7 @@ The default error handler returns specific HTTP status codes and structured JSON
 | Not yet valid (nbf/iat) | 401 | `invalid_token` | `token_not_yet_valid` |
 | Invalid issuer | 401 | `invalid_token` | `invalid_issuer` |
 | Invalid audience | 401 | `invalid_token` | `invalid_audience` |
+| Token typ not allowed (`WithAllowedTypes`) | 401 | `invalid_token` | `invalid_token` |
 | Invalid claims | 401 | `invalid_token` | `invalid_claims` |
 | JWKS fetch failed | 401 | `invalid_token` | `jwks_fetch_failed` |
 | JWKS key not found | 401 | `invalid_token` | `jwks_key_not_found` |
@@ -530,6 +531,29 @@ jwtValidator, err := validator.New(
 	validator.WithAllowedClockSkew(30*time.Second),
 )
 ```
+
+### Token Type Validation (RFC 9068)
+
+By default the `typ` header of a token is not checked. To require the JWT access token profile from [RFC 9068](https://datatracker.ietf.org/doc/html/rfc9068), where access tokens carry `typ: at+jwt`, opt in with `WithAllowedTypes`:
+
+```go
+jwtValidator, err := validator.New(
+	validator.WithKeyFunc(keyFunc),
+	validator.WithAlgorithm(validator.RS256),
+	validator.WithIssuer("https://issuer.example.com/"),
+	validator.WithAudience("my-api"),
+	validator.WithAllowedTypes([]string{"at+jwt"}),
+)
+```
+
+Tokens whose `typ` is missing or not in the list are rejected with a 401 `invalid_token` response. Matching is case-insensitive and an `application/` prefix is ignored, so `at+jwt` and `application/at+jwt` are equivalent.
+
+Things to know:
+
+- Auth0's default access tokens use `typ: JWT`, so enabling this option requires an API that uses the RFC 9068 Access Token Profile (`typ: at+jwt`). Otherwise every token is rejected.
+- One policy applies to every issuer the validator accepts.
+- It does not affect DPoP proof validation.
+- RFC 9068 Section 5 also expects the API audience identifier to be distinct from any OAuth `client_id`.
 
 ### DPoP (Demonstrating Proof-of-Possession)
 
