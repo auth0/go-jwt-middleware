@@ -1706,19 +1706,23 @@ func TestProviders_StillFailOnKeysOfASupportedTypeThatAreMalformed(t *testing.T)
 // key index then points into the JWKS as it was received.
 func TestParseJWKS_NothingToLeaveOut(t *testing.T) {
 	tests := map[string]string{
-		"a document that is not JSON":                    `not json`,
-		"a document that is not an object":               `[]`,
-		"a document without a keys member":               `{"kid":"a"}`,
-		"a keys member that is not a list":               `{"keys":"a"}`,
-		"only keys of a supported type":                  `{"keys":[{"kty":"RSA","kid":"a"}]}`,
-		"a key set with a malformed RSA key":             `{"keys":[{"kty":"RSA","kid":"a","n":"AQAB"}]}`,
-		"a kty that is not a string":                     `{"keys":[{"kty":7,"kid":"a"}]}`,
-		"only an empty kty":                              `{"keys":[{"kty":"","kid":"a"}]}`,
-		"an empty kty next to an unknown":                `{"keys":[{"kty":"","kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
-		"a null kty next to an unknown":                  `{"keys":[{"kty":null,"kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
-		"keys present twice":                             `{"keys":[{"kty":"RSA","n":"AQAB"}],"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
-		"keys present twice, malformed last":             `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"keys":[{"kty":"RSA","n":"AQAB"}]}`,
-		"a key that is malformed, after an unknown type": `{"keys":[{"kty":"XYZ"},{"kty":"RSA","n":"AQAB"},{"kty":"oct","k":"AQAB"}]}`,
+		"a document that is not JSON":                      `not json`,
+		"a document that is not an object":                 `[]`,
+		"a document without a keys member":                 `{"kid":"a"}`,
+		"a keys member that is not a list":                 `{"keys":"a"}`,
+		"only keys of a supported type":                    `{"keys":[{"kty":"RSA","kid":"a"}]}`,
+		"a key set with a malformed RSA key":               `{"keys":[{"kty":"RSA","kid":"a","n":"AQAB"}]}`,
+		"a kty that is not a string":                       `{"keys":[{"kty":7,"kid":"a"}]}`,
+		"only an empty kty":                                `{"keys":[{"kty":"","kid":"a"}]}`,
+		"an empty kty next to an unknown":                  `{"keys":[{"kty":"","kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"a null kty next to an unknown":                    `{"keys":[{"kty":null,"kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"keys present twice":                               `{"keys":[{"kty":"RSA","n":"AQAB"}],"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"keys present twice, malformed last":               `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"keys":[{"kty":"RSA","n":"AQAB"}]}`,
+		"a document cut off after keys":                    `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]`,
+		"a document cut off after another member":          `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"x":1`,
+		"a document cut off before keys":                   `{"x":1,"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]`,
+		"a document cut off after keys and trailing space": "{\"keys\":[{\"kty\":\"XYZ\"},{\"kty\":\"oct\",\"k\":\"AQAB\"}] \n",
+		"a key that is malformed, after an unknown type":   `{"keys":[{"kty":"XYZ"},{"kty":"RSA","n":"AQAB"},{"kty":"oct","k":"AQAB"}]}`,
 	}
 
 	for name, body := range tests {
