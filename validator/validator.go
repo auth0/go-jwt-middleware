@@ -76,6 +76,7 @@ type Validator struct {
 	issuersResolver           func(ctx context.Context) ([]string, error) // Optional: dynamic issuer resolution.
 	registeredClaimsValidator func(claims RegisteredClaims) error         // Optional: custom registered claims validation.
 	maxActorChainDepth        int                                         // Optional: max act delegation chain depth (default defaultMaxActorChainDepth).
+	allowedTypes              []string                                    // Optional: when non-empty, enforce the typ header (normalized).
 }
 
 // SignatureAlgorithm is a signature algorithm.
@@ -133,6 +134,7 @@ const DPoPSupportedAlgorithms = "ES256 ES384 ES512 RS256 RS384 RS512 PS256 PS384
 //   - WithCustomClaims: Custom claims validation
 //   - WithAllowedClockSkew: Clock skew tolerance for time-based claims (default: 0)
 //   - WithMaxActorChainDepth: Max act delegation chain depth for RFC 8693 tokens (default: 5)
+//   - WithAllowedTypes: Enforce the JWT typ header, e.g. "at+jwt" for RFC 9068 (default: not checked)
 //
 // Example:
 //
@@ -225,6 +227,14 @@ func (v *Validator) ValidateToken(ctx context.Context, tokenString string) (any,
 	}
 	if !algAllowed {
 		return nil, core.NewValidationError(core.ErrorCodeInvalidAlgorithm, fmt.Sprintf("token algorithm %q is not allowed (allowed: %v)", algStr, v.allowedAlgorithms), nil)
+	}
+
+	// Step 1a (continued): Enforce the typ header when configured (opt-in, RFC 9068).
+	// Reads the protected header only, before any issuer resolution or JWKS fetch.
+	if len(v.allowedTypes) > 0 {
+		if err := v.validateType(sigs[0].ProtectedHeaders()); err != nil {
+			return nil, core.NewValidationError(core.ErrorCodeInvalidToken, "access token typ header is not allowed", err)
+		}
 	}
 
 	// Step 1b: Extract issuer from unverified payload.
@@ -589,6 +599,38 @@ func (v *Validator) validateIssuerWithResolver(ctx context.Context, issuer strin
 
 	// Fall back to static issuer validation
 	return v.validateIssuer(issuer)
+}
+
+// mediaTypePrefix is the optional prefix of a media type used in the typ header.
+// RFC 7515 Section 4.1.9 allows "application/" to be omitted.
+const mediaTypePrefix = "application/"
+
+// normalizeType lowercases a typ value and drops a leading "application/" when
+// what follows is a single non-empty segment (RFC 7515 Section 4.1.9). It does
+// not trim whitespace or strip media type parameters.
+func normalizeType(typ string) string {
+	typ = strings.ToLower(typ)
+	if rest, ok := strings.CutPrefix(typ, mediaTypePrefix); ok && rest != "" && !strings.Contains(rest, "/") {
+		return rest
+	}
+	return typ
+}
+
+// validateType checks the unverified protected typ header against the allowed
+// types. A missing or empty typ is rejected. The returned error carries the raw
+// token value and must never be copied into a client-facing message.
+func (v *Validator) validateType(headers jws.Headers) error {
+	raw, _ := headers.Type()
+	if raw == "" {
+		return errors.New("token has no typ header")
+	}
+	normalized := normalizeType(raw)
+	for _, allowed := range v.allowedTypes {
+		if normalized == allowed {
+			return nil
+		}
+	}
+	return fmt.Errorf("typ header %q not in allowed types %v", raw, v.allowedTypes)
 }
 
 // validateAudience checks if the token audiences contain at least one expected audience.
