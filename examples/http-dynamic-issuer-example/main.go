@@ -13,8 +13,8 @@ import (
 	"github.com/auth0/go-jwt-middleware/v3/validator"
 )
 
-// tenantContextKey is the key for storing tenant ID in request context
-type tenantContextKey struct{}
+// brandContextKey is the key for storing brand ID in request context
+type brandContextKey struct{}
 
 // issuerCache provides simple in-memory caching for issuer resolution
 type issuerCache struct {
@@ -35,11 +35,11 @@ func newIssuerCache(ttl time.Duration) *issuerCache {
 	}
 }
 
-func (c *issuerCache) get(tenantID string) ([]string, bool) {
+func (c *issuerCache) get(brandID string) ([]string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	entry, exists := c.cache[tenantID]
+	entry, exists := c.cache[brandID]
 	if !exists || time.Now().After(entry.expiresAt) {
 		return nil, false
 	}
@@ -47,39 +47,39 @@ func (c *issuerCache) get(tenantID string) ([]string, bool) {
 	return entry.issuers, true
 }
 
-func (c *issuerCache) set(tenantID string, issuers []string) {
+func (c *issuerCache) set(brandID string, issuers []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.cache[tenantID] = cacheEntry{
+	c.cache[brandID] = cacheEntry{
 		issuers:   issuers,
 		expiresAt: time.Now().Add(c.ttl),
 	}
 }
 
 // Database mock - in production, this would query your actual database
-var tenantDatabase = map[string][]string{
-	"tenant1": {
-		"https://tenant1.auth0.com/",
+var brandDatabase = map[string][]string{
+	"brand1": {
+		"https://auth.brand-a.example.com/",
 	},
-	"tenant2": {
-		"https://tenant2.auth0.com/",
+	"brand2": {
+		"https://auth.brand-b.example.com/",
 	},
-	"tenant3": {
-		"https://tenant3-primary.auth0.com/",
-		"https://tenant3-backup.auth0.com/", // Migration scenario: accepting from both domains
+	"brand3": {
+		"https://auth.brand-c.example.com/",
+		"https://auth-legacy.brand-c.example.com/", // Migration scenario: accepting from both domains
 	},
 }
 
-// getTenantIssuersFromDB simulates a database query
+// getBrandIssuersFromDB simulates a database query
 // In production, replace this with actual database call
-func getTenantIssuersFromDB(ctx context.Context, tenantID string) ([]string, error) {
+func getBrandIssuersFromDB(ctx context.Context, brandID string) ([]string, error) {
 	// Simulate database query latency
 	time.Sleep(10 * time.Millisecond)
 
-	issuers, exists := tenantDatabase[tenantID]
+	issuers, exists := brandDatabase[brandID]
 	if !exists {
-		return nil, nil // Return empty list for unknown tenants
+		return nil, nil // Return empty list for unknown brands
 	}
 
 	return issuers, nil
@@ -98,11 +98,11 @@ var handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get tenant ID from context (set by tenantMiddleware)
-	tenantID, _ := r.Context().Value(tenantContextKey{}).(string)
+	// Get brand ID from context (set by brandMiddleware)
+	brandID, _ := r.Context().Value(brandContextKey{}).(string)
 
 	response := map[string]any{
-		"tenant":  tenantID,
+		"brand":   brandID,
 		"issuer":  claims.RegisteredClaims.Issuer,
 		"subject": claims.RegisteredClaims.Subject,
 		"claims":  claims,
@@ -118,19 +118,19 @@ var handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	w.Write(payload)
 })
 
-// tenantMiddleware extracts tenant ID from request headers
+// brandMiddleware extracts brand ID from request headers
 // In production, this might extract from subdomain, path, or custom header
-func tenantMiddleware(next http.Handler) http.Handler {
+func brandMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Extract tenant from X-Tenant-ID header
-		tenantID := r.Header.Get("X-Tenant-ID")
-		if tenantID == "" {
-			http.Error(w, "X-Tenant-ID header is required", http.StatusBadRequest)
+		// Extract brand from X-Brand-ID header
+		brandID := r.Header.Get("X-Brand-ID")
+		if brandID == "" {
+			http.Error(w, "X-Brand-ID header is required", http.StatusBadRequest)
 			return
 		}
 
-		// Add tenant to request context
-		ctx := context.WithValue(r.Context(), tenantContextKey{}, tenantID)
+		// Add brand to request context
+		ctx := context.WithValue(r.Context(), brandContextKey{}, brandID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -149,31 +149,31 @@ func setupHandler(audience []string) http.Handler {
 
 	// Dynamic issuer resolver with caching
 	issuerResolver := func(ctx context.Context) ([]string, error) {
-		// Extract tenant ID from context
-		tenantID, ok := ctx.Value(tenantContextKey{}).(string)
+		// Extract brand ID from context
+		brandID, ok := ctx.Value(brandContextKey{}).(string)
 		if !ok {
-			return nil, nil // No tenant in context
+			return nil, nil // No brand in context
 		}
 
 		// Check cache first (fast path)
-		if cachedIssuers, found := cache.get(tenantID); found {
-			log.Printf("[Cache HIT] Tenant %s: %v", tenantID, cachedIssuers)
+		if cachedIssuers, found := cache.get(brandID); found {
+			log.Printf("[Cache HIT] Brand %s: %v", brandID, cachedIssuers)
 			return cachedIssuers, nil
 		}
 
 		// Cache miss - query database (slow path)
-		log.Printf("[Cache MISS] Querying database for tenant %s", tenantID)
-		issuers, err := getTenantIssuersFromDB(ctx, tenantID)
+		log.Printf("[Cache MISS] Querying database for brand %s", brandID)
+		issuers, err := getBrandIssuersFromDB(ctx, brandID)
 		if err != nil {
 			return nil, err
 		}
 
 		// Cache the result for next request
 		if len(issuers) > 0 {
-			cache.set(tenantID, issuers)
-			log.Printf("[Database] Tenant %s: %v (cached for 5m)", tenantID, issuers)
+			cache.set(brandID, issuers)
+			log.Printf("[Database] Brand %s: %v (cached for 5m)", brandID, issuers)
 		} else {
-			log.Printf("[Database] Tenant %s: no issuers configured", tenantID)
+			log.Printf("[Database] Brand %s: no issuers configured", brandID)
 		}
 
 		return issuers, nil
@@ -198,8 +198,8 @@ func setupHandler(audience []string) http.Handler {
 		log.Fatalf("failed to set up the middleware: %v", err)
 	}
 
-	// Chain middlewares: tenant extraction -> JWT validation -> handler
-	return tenantMiddleware(middleware.CheckJWT(handler))
+	// Chain middlewares: brand extraction -> JWT validation -> handler
+	return brandMiddleware(middleware.CheckJWT(handler))
 }
 
 func main() {
@@ -208,12 +208,12 @@ func main() {
 	log.Println("Server listening on http://localhost:3000")
 	log.Println("Dynamic issuer resolution enabled with in-memory caching")
 	log.Println("")
-	log.Println("Configured tenants:")
-	for tenantID, issuers := range tenantDatabase {
-		log.Printf("  %s: %v", tenantID, issuers)
+	log.Println("Configured brands:")
+	for brandID, issuers := range brandDatabase {
+		log.Printf("  %s: %v", brandID, issuers)
 	}
 	log.Println("")
-	log.Println("Test with: curl -H 'X-Tenant-ID: tenant1' -H 'Authorization: Bearer YOUR_JWT' http://localhost:3000")
+	log.Println("Test with: curl -H 'X-Brand-ID: brand1' -H 'Authorization: Bearer YOUR_JWT' http://localhost:3000")
 
 	if err := http.ListenAndServe("0.0.0.0:3000", mainHandler); err != nil {
 		log.Fatalf("Server failed: %v", err)

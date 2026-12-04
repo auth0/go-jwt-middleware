@@ -29,13 +29,13 @@ CachingProvider: Production-ready with intelligent caching
   - OIDC discovery cached after first successful fetch (retries on transient failure)
   - Use for: Single issuer production applications
 
-MultiIssuerProvider: Multi-tenant with dynamic JWKS routing
+MultiIssuerProvider: Multiple custom domains with dynamic JWKS routing
   - Automatically routes JWKS requests per issuer
   - Lazy loading - creates providers on-demand
   - LRU eviction for memory management (optional)
   - Custom cache support (e.g., Redis)
   - OIDC discovery cached per issuer after first successful fetch (retries on transient failure)
-  - Use for: Multi-tenant SaaS, multiple Auth0 tenants, dynamic issuers
+  - Use for: Multiple custom domains of one Auth0 tenant, domain migrations, dynamic issuers
 
 # Basic Usage with Provider
 
@@ -190,8 +190,12 @@ Implement your own cache (e.g., Redis-backed):
 
 # Multi-Issuer Support
 
-For applications accepting JWTs from multiple issuers (multi-tenant SaaS,
-multiple Auth0 tenants, or domain migrations):
+For applications accepting JWTs from multiple issuers (multiple custom domains
+of the same Auth0 tenant, or domain migrations).
+
+If your issuers are Auth0 domains, they must all be custom domains of the same
+Auth0 tenant. Connecting multiple Auth0 tenants to a single API is not
+supported.
 
 Basic multi-issuer setup:
 
@@ -205,9 +209,9 @@ Basic multi-issuer setup:
 	    validator.WithKeyFunc(provider.KeyFunc),
 	    validator.WithAlgorithm(validator.RS256),
 	    validator.WithIssuers([]string{
-	        "https://tenant1.auth0.com/",
-	        "https://tenant2.auth0.com/",
-	        "https://tenant3.auth0.com/",
+	        "https://auth.brand-a.example.com/",
+	        "https://auth.brand-b.example.com/",
+	        "https://auth.brand-c.example.com/",
 	    }),
 	    validator.WithAudience("my-api"),
 	)
@@ -219,9 +223,9 @@ The MultiIssuerProvider:
   - Caches providers for future requests
   - Thread-safe with double-checked locking
 
-# Large-Scale Multi-Tenant (100+ Tenants)
+# Large-Scale Setups (100+ Issuers)
 
-For applications with many tenants, use Redis and LRU eviction:
+For applications with many issuers, use Redis and LRU eviction:
 
 	// Create Redis cache
 	redisCache := &RedisCache{
@@ -243,7 +247,7 @@ Benefits of Redis + LRU for large scale:
   - Reduced memory footprint per instance
   - Automatic TTL management via Redis
   - LRU eviction prevents unbounded memory growth
-  - Handles thousands of tenants efficiently
+  - Handles thousands of issuers efficiently
 
 # MultiIssuerProvider Options
 
@@ -262,7 +266,7 @@ Available configuration options:
 	WithMultiIssuerCache(cache Cache)
 	    - Custom cache implementation (e.g., Redis)
 	    - Default: In-memory per provider
-	    - Use for: 100+ tenants, distributed caching
+	    - Use for: 100+ issuers, distributed caching
 
 	WithMaxProviders(max int)
 	    - Maximum number of issuer providers to cache
@@ -313,7 +317,7 @@ others use asymmetric algorithms (RS256 via OIDC discovery):
 	        validator.HS256,
 	    }),
 	    validator.WithIssuers([]string{
-	        "https://tenant1.auth0.com/",       // RS256 via OIDC discovery
+	        "https://auth.brand-a.example.com/",       // RS256 via OIDC discovery
 	        "https://symmetric-issuer.com/",     // HS256 via pre-shared secret
 	    }),
 	    validator.WithAudience("my-api"),
@@ -332,15 +336,13 @@ The validator enforces algorithm policy by:
 
 Use CachingProvider when:
   - You have a single OIDC issuer
-  - All tokens come from one Auth0 tenant
+  - All tokens come from one Auth0 domain
   - Simpler configuration is preferred
 
 Use MultiIssuerProvider when:
-  - Multi-tenant SaaS application (each tenant has own issuer)
-  - Multiple Auth0 tenants to support
+  - Multiple custom domains of the same Auth0 tenant (for example one per brand)
   - Domain migration (old + new domains)
   - Dynamic issuer list from database
-  - Enterprise with multiple identity providers
 
 IMPORTANT: Always pair with correct validator option:
   - MultiIssuerProvider → validator.WithIssuers() or WithIssuersResolver()
@@ -404,7 +406,7 @@ Recommended TTL values:
   - Development: 1-5 minutes (faster key rotation testing)
   - Production: 15-60 minutes (balance between freshness and performance)
   - High-security: 5-15 minutes (faster revocation detection)
-  - Multi-tenant: 5-15 minutes (good balance for many issuers)
+  - Many issuers: 5-15 minutes (good balance)
 
 Scaling guidelines:
   - < 10 issuers: Use MultiIssuerProvider with default in-memory cache
@@ -423,7 +425,7 @@ Scaling guidelines:
 7. MultiIssuerProvider validates issuer BEFORE fetching JWKS (prevents SSRF)
 8. Use validator.WithIssuers() to explicitly allowlist issuers
 9. For dynamic issuers, implement proper authorization in your resolver
-10. Monitor provider count in multi-tenant apps to detect abuse
+10. Monitor provider count in multi-issuer apps to detect abuse
 11. Dynamic issuer resolvers must not trust request-derived values directly; map them
 to a fixed allowlist of known issuer domains instead
 12. If using reverse proxies or load balancers, ensure host-related headers are trusted

@@ -42,11 +42,11 @@ type IssuerKeyConfig struct {
 //
 // Thread-safe for concurrent access across multiple requests.
 //
-// IMPORTANT: For applications with 100+ tenants/issuers, it is strongly recommended
+// IMPORTANT: For applications with 100+ issuers, it is strongly recommended
 // to use a custom cache implementation (e.g., Redis) via WithMultiIssuerCache() instead
 // of the default in-memory cache. The default in-memory cache creates a separate cached
 // JWKS entry per issuer, which can consume significant memory and may lead to performance
-// issues with a large number of tenants.
+// issues with a large number of issuers.
 //
 // Example usage with asymmetric issuers (OIDC discovery):
 //
@@ -58,8 +58,8 @@ type IssuerKeyConfig struct {
 //	    validator.WithKeyFunc(provider.KeyFunc),
 //	    validator.WithAlgorithm(validator.RS256),
 //	    validator.WithIssuers([]string{
-//	        "https://tenant1.auth0.com/",
-//	        "https://tenant2.auth0.com/",
+//	        "https://auth.brand-a.example.com/",
+//	        "https://auth.brand-b.example.com/",
 //	    }),
 //	    validator.WithAudience("https://api.example.com"),
 //	)
@@ -78,7 +78,7 @@ type IssuerKeyConfig struct {
 //	    validator.WithKeyFunc(provider.KeyFunc),
 //	    validator.WithAlgorithms([]validator.SignatureAlgorithm{validator.RS256, validator.HS256}),
 //	    validator.WithIssuers([]string{
-//	        "https://tenant1.auth0.com/",        // RS256 via OIDC
+//	        "https://auth.brand-a.example.com/",        // RS256 via OIDC
 //	        "https://symmetric.example.com/",     // HS256 via pre-shared secret
 //	    }),
 //	    validator.WithAudience("https://api.example.com"),

@@ -477,7 +477,7 @@ func TestMultiIssuerProvider_LRUEviction(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 100, provider.maxProviders)
 
-		// Create multiple tenants - none should be evicted (well under ceiling)
+		// Create multiple brands - none should be evicted (well under ceiling)
 		servers := make([]*httptest.Server, 5)
 		for i := range servers {
 			servers[i] = createMockOIDCServer()
@@ -500,43 +500,43 @@ func TestMultiIssuerProvider_LRUEviction(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		tenant1 := createMockOIDCServer()
-		defer tenant1.Close()
+		brandA := createMockOIDCServer()
+		defer brandA.Close()
 
-		tenant2 := createMockOIDCServer()
-		defer tenant2.Close()
+		brandB := createMockOIDCServer()
+		defer brandB.Close()
 
-		tenant3 := createMockOIDCServer()
-		defer tenant3.Close()
+		brandC := createMockOIDCServer()
+		defer brandC.Close()
 
-		// Add tenant1
-		ctx1 := validator.SetIssuerInContext(context.Background(), tenant1.URL+"/")
+		// Add brandA
+		ctx1 := validator.SetIssuerInContext(context.Background(), brandA.URL+"/")
 		_, err = provider.KeyFunc(ctx1)
 		require.NoError(t, err)
 		assert.Equal(t, 1, provider.ProviderCount())
 
-		// Add tenant2
-		ctx2 := validator.SetIssuerInContext(context.Background(), tenant2.URL+"/")
+		// Add brandB
+		ctx2 := validator.SetIssuerInContext(context.Background(), brandB.URL+"/")
 		_, err = provider.KeyFunc(ctx2)
 		require.NoError(t, err)
 		assert.Equal(t, 2, provider.ProviderCount())
 
-		// Add tenant3 - should evict tenant1 (LRU)
-		ctx3 := validator.SetIssuerInContext(context.Background(), tenant3.URL+"/")
+		// Add brandC - should evict brandA (LRU)
+		ctx3 := validator.SetIssuerInContext(context.Background(), brandC.URL+"/")
 		_, err = provider.KeyFunc(ctx3)
 		require.NoError(t, err)
 		assert.Equal(t, 2, provider.ProviderCount())
 
-		// Verify tenant1 is not in cache
+		// Verify brandA is not in cache
 		provider.mu.RLock()
-		_, exists := provider.providers[tenant1.URL+"/"]
+		_, exists := provider.providers[brandA.URL+"/"]
 		provider.mu.RUnlock()
 		assert.False(t, exists)
 
-		// Verify tenant2 and tenant3 are in cache
+		// Verify brandB and brandC are in cache
 		provider.mu.RLock()
-		_, exists2 := provider.providers[tenant2.URL+"/"]
-		_, exists3 := provider.providers[tenant3.URL+"/"]
+		_, exists2 := provider.providers[brandB.URL+"/"]
+		_, exists3 := provider.providers[brandC.URL+"/"]
 		provider.mu.RUnlock()
 		assert.True(t, exists2)
 		assert.True(t, exists3)
@@ -548,38 +548,38 @@ func TestMultiIssuerProvider_LRUEviction(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		tenant1 := createMockOIDCServer()
-		defer tenant1.Close()
+		brandA := createMockOIDCServer()
+		defer brandA.Close()
 
-		tenant2 := createMockOIDCServer()
-		defer tenant2.Close()
+		brandB := createMockOIDCServer()
+		defer brandB.Close()
 
-		tenant3 := createMockOIDCServer()
-		defer tenant3.Close()
+		brandC := createMockOIDCServer()
+		defer brandC.Close()
 
-		// Add tenant1 and tenant2
-		ctx1 := validator.SetIssuerInContext(context.Background(), tenant1.URL+"/")
+		// Add brandA and brandB
+		ctx1 := validator.SetIssuerInContext(context.Background(), brandA.URL+"/")
 		_, err = provider.KeyFunc(ctx1)
 		require.NoError(t, err)
 
-		ctx2 := validator.SetIssuerInContext(context.Background(), tenant2.URL+"/")
+		ctx2 := validator.SetIssuerInContext(context.Background(), brandB.URL+"/")
 		_, err = provider.KeyFunc(ctx2)
 		require.NoError(t, err)
 
-		// Access tenant1 again (move to front)
+		// Access brandA again (move to front)
 		_, err = provider.KeyFunc(ctx1)
 		require.NoError(t, err)
 
-		// Add tenant3 - should evict tenant2 (now LRU)
-		ctx3 := validator.SetIssuerInContext(context.Background(), tenant3.URL+"/")
+		// Add brandC - should evict brandB (now LRU)
+		ctx3 := validator.SetIssuerInContext(context.Background(), brandC.URL+"/")
 		_, err = provider.KeyFunc(ctx3)
 		require.NoError(t, err)
 
-		// Verify tenant2 was evicted, not tenant1
+		// Verify brandB was evicted, not brandA
 		provider.mu.RLock()
-		_, exists1 := provider.providers[tenant1.URL+"/"]
-		_, exists2 := provider.providers[tenant2.URL+"/"]
-		_, exists3 := provider.providers[tenant3.URL+"/"]
+		_, exists1 := provider.providers[brandA.URL+"/"]
+		_, exists2 := provider.providers[brandB.URL+"/"]
+		_, exists3 := provider.providers[brandC.URL+"/"]
 		provider.mu.RUnlock()
 
 		assert.True(t, exists1)

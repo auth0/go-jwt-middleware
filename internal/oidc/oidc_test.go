@@ -181,35 +181,35 @@ func TestGetWellKnownEndpointsFromIssuerURL_IssuerValidation(t *testing.T) {
 	}{
 		{
 			name:           "Valid - issuer matches",
-			responseBody:   `{"issuer":"https://tenant1.auth0.com/","jwks_uri":"https://tenant1.auth0.com/.well-known/jwks.json"}`,
-			expectedIssuer: "https://tenant1.auth0.com/",
+			responseBody:   `{"issuer":"https://auth.brand-a.example.com/","jwks_uri":"https://auth.brand-a.example.com/.well-known/jwks.json"}`,
+			expectedIssuer: "https://auth.brand-a.example.com/",
 			expectError:    false,
 		},
 		{
 			name:           "Invalid - issuer mismatch",
 			responseBody:   `{"issuer":"https://attacker.com/","jwks_uri":"https://attacker.com/.well-known/jwks.json"}`,
-			expectedIssuer: "https://tenant1.auth0.com/",
+			expectedIssuer: "https://auth.brand-a.example.com/",
 			expectError:    true,
 			errorContains:  "issuer mismatch",
 		},
 		{
 			name:           "Invalid - metadata missing issuer field",
-			responseBody:   `{"jwks_uri":"https://tenant1.auth0.com/.well-known/jwks.json"}`,
-			expectedIssuer: "https://tenant1.auth0.com/",
+			responseBody:   `{"jwks_uri":"https://auth.brand-a.example.com/.well-known/jwks.json"}`,
+			expectedIssuer: "https://auth.brand-a.example.com/",
 			expectError:    true,
 			errorContains:  "missing required 'issuer' field",
 		},
 		{
 			name:           "Invalid - metadata missing jwks_uri field",
-			responseBody:   `{"issuer":"https://tenant1.auth0.com/"}`,
-			expectedIssuer: "https://tenant1.auth0.com/",
+			responseBody:   `{"issuer":"https://auth.brand-a.example.com/"}`,
+			expectedIssuer: "https://auth.brand-a.example.com/",
 			expectError:    true,
 			errorContains:  "missing required 'jwks_uri' field",
 		},
 		{
 			name:           "Invalid - empty issuer in metadata",
-			responseBody:   `{"issuer":"","jwks_uri":"https://tenant1.auth0.com/.well-known/jwks.json"}`,
-			expectedIssuer: "https://tenant1.auth0.com/",
+			responseBody:   `{"issuer":"","jwks_uri":"https://auth.brand-a.example.com/.well-known/jwks.json"}`,
+			expectedIssuer: "https://auth.brand-a.example.com/",
 			expectError:    true,
 			errorContains:  "missing required 'issuer' field",
 		},
@@ -261,7 +261,7 @@ func TestGetWellKnownEndpointsFromIssuerURL_IssuerValidation(t *testing.T) {
 // TestGetWellKnownEndpointsFromIssuerURL_SecurityScenarios tests security-focused scenarios.
 func TestGetWellKnownEndpointsFromIssuerURL_SecurityScenarios(t *testing.T) {
 	t.Run("Prevents token substitution attack", func(t *testing.T) {
-		// Attacker tries to use a token from attacker.com with tenant1's JWKS
+		// Attacker tries to use a token from attacker.com with brandA's JWKS
 		responseBody := `{"issuer":"https://attacker.com/","jwks_uri":"https://attacker.com/.well-known/jwks.json"}`
 		server := setupTestServer(http.StatusOK, responseBody, map[string]string{"Content-Type": "application/json"})
 		defer server.Close()
@@ -269,8 +269,8 @@ func TestGetWellKnownEndpointsFromIssuerURL_SecurityScenarios(t *testing.T) {
 		client := &http.Client{}
 		issuerURL, _ := url.Parse(server.URL)
 
-		// Token claims issuer is tenant1.auth0.com
-		expectedIssuer := "https://tenant1.auth0.com/"
+		// Token claims issuer is auth.brand-a.example.com
+		expectedIssuer := "https://auth.brand-a.example.com/"
 
 		_, err := GetWellKnownEndpointsFromIssuerURL(
 			context.Background(),
@@ -318,13 +318,13 @@ func TestGetWellKnownEndpointsFromIssuerURL_SecurityScenarios(t *testing.T) {
 
 	t.Run("Rejects jwks_uri with HTTP when issuer uses HTTPS", func(t *testing.T) {
 		// Compromised discovery returns http:// jwks_uri, enabling MITM on JWKS fetch
-		responseBody := `{"issuer":"https://tenant.auth0.com/","jwks_uri":"http://tenant.auth0.com/.well-known/jwks.json"}`
+		responseBody := `{"issuer":"https://auth.brand-a.example.com/","jwks_uri":"http://auth.brand-a.example.com/.well-known/jwks.json"}`
 		server := setupTestServer(http.StatusOK, responseBody, map[string]string{"Content-Type": "application/json"})
 		defer server.Close()
 
 		client := &http.Client{}
 		issuerURL, _ := url.Parse(server.URL)
-		expectedIssuer := "https://tenant.auth0.com/"
+		expectedIssuer := "https://auth.brand-a.example.com/"
 
 		_, err := GetWellKnownEndpointsFromIssuerURL(
 			context.Background(),

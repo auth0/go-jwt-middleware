@@ -831,12 +831,12 @@ func TestParseToken_WithJWKSet(t *testing.T) {
 
 func TestIssuerFromContext(t *testing.T) {
 	t.Run("returns issuer when present in context", func(t *testing.T) {
-		ctx := context.WithValue(context.Background(), issuerContextKey, "https://tenant1.auth0.com/")
+		ctx := context.WithValue(context.Background(), issuerContextKey, "https://auth.brand-a.example.com/")
 
 		issuer, ok := IssuerFromContext(ctx)
 
 		assert.True(t, ok)
-		assert.Equal(t, "https://tenant1.auth0.com/", issuer)
+		assert.Equal(t, "https://auth.brand-a.example.com/", issuer)
 	})
 
 	t.Run("returns false when issuer not in context", func(t *testing.T) {
@@ -874,7 +874,7 @@ func TestSetIssuerInContext(t *testing.T) {
 func TestWithIssuersResolver(t *testing.T) {
 	t.Run("successfully sets issuer resolver", func(t *testing.T) {
 		resolver := func(ctx context.Context) ([]string, error) {
-			return []string{"https://tenant1.auth0.com/"}, nil
+			return []string{"https://auth.brand-a.example.com/"}, nil
 		}
 
 		v, err := New(
@@ -905,13 +905,13 @@ func TestWithIssuersResolver(t *testing.T) {
 
 	t.Run("returns error when used with WithIssuer", func(t *testing.T) {
 		resolver := func(ctx context.Context) ([]string, error) {
-			return []string{"https://tenant1.auth0.com/"}, nil
+			return []string{"https://auth.brand-a.example.com/"}, nil
 		}
 
 		v, err := New(
 			WithKeyFunc(func(context.Context) (any, error) { return []byte("secret"), nil }),
 			WithAlgorithm(HS256),
-			WithIssuer("https://tenant1.auth0.com/"),
+			WithIssuer("https://auth.brand-a.example.com/"),
 			WithIssuersResolver(resolver),
 			WithAudience("audience"),
 		)
@@ -923,13 +923,13 @@ func TestWithIssuersResolver(t *testing.T) {
 
 	t.Run("returns error when used with WithIssuers", func(t *testing.T) {
 		resolver := func(ctx context.Context) ([]string, error) {
-			return []string{"https://tenant1.auth0.com/"}, nil
+			return []string{"https://auth.brand-a.example.com/"}, nil
 		}
 
 		v, err := New(
 			WithKeyFunc(func(context.Context) (any, error) { return []byte("secret"), nil }),
 			WithAlgorithm(HS256),
-			WithIssuers([]string{"https://tenant1.auth0.com/"}),
+			WithIssuers([]string{"https://auth.brand-a.example.com/"}),
 			WithIssuersResolver(resolver),
 			WithAudience("audience"),
 		)
@@ -943,14 +943,14 @@ func TestWithIssuersResolver(t *testing.T) {
 func TestWithIssuer_MutualExclusivity(t *testing.T) {
 	t.Run("returns error when used after WithIssuersResolver", func(t *testing.T) {
 		resolver := func(ctx context.Context) ([]string, error) {
-			return []string{"https://tenant1.auth0.com/"}, nil
+			return []string{"https://auth.brand-a.example.com/"}, nil
 		}
 
 		v, err := New(
 			WithKeyFunc(func(context.Context) (any, error) { return []byte("secret"), nil }),
 			WithAlgorithm(HS256),
 			WithIssuersResolver(resolver),
-			WithIssuer("https://tenant1.auth0.com/"),
+			WithIssuer("https://auth.brand-a.example.com/"),
 			WithAudience("audience"),
 		)
 
@@ -963,14 +963,14 @@ func TestWithIssuer_MutualExclusivity(t *testing.T) {
 func TestWithIssuers_MutualExclusivity(t *testing.T) {
 	t.Run("returns error when used after WithIssuersResolver", func(t *testing.T) {
 		resolver := func(ctx context.Context) ([]string, error) {
-			return []string{"https://tenant1.auth0.com/"}, nil
+			return []string{"https://auth.brand-a.example.com/"}, nil
 		}
 
 		v, err := New(
 			WithKeyFunc(func(context.Context) (any, error) { return []byte("secret"), nil }),
 			WithAlgorithm(HS256),
 			WithIssuersResolver(resolver),
-			WithIssuers([]string{"https://tenant1.auth0.com/"}),
+			WithIssuers([]string{"https://auth.brand-a.example.com/"}),
 			WithAudience("audience"),
 		)
 
@@ -984,15 +984,15 @@ func TestValidateIssuerWithResolver(t *testing.T) {
 	t.Run("validates issuer using static list", func(t *testing.T) {
 		v := &Validator{
 			expectedIssuers: []string{
-				"https://tenant1.auth0.com/",
-				"https://tenant2.auth0.com/",
+				"https://auth.brand-a.example.com/",
+				"https://auth.brand-b.example.com/",
 			},
 		}
 
-		err := v.validateIssuerWithResolver(context.Background(), "https://tenant1.auth0.com/")
+		err := v.validateIssuerWithResolver(context.Background(), "https://auth.brand-a.example.com/")
 		assert.NoError(t, err)
 
-		err = v.validateIssuerWithResolver(context.Background(), "https://tenant2.auth0.com/")
+		err = v.validateIssuerWithResolver(context.Background(), "https://auth.brand-b.example.com/")
 		assert.NoError(t, err)
 
 		err = v.validateIssuerWithResolver(context.Background(), "https://unknown.auth0.com/")
@@ -1004,13 +1004,13 @@ func TestValidateIssuerWithResolver(t *testing.T) {
 		v := &Validator{
 			issuersResolver: func(ctx context.Context) ([]string, error) {
 				return []string{
-					"https://tenant1.auth0.com/",
-					"https://tenant2.auth0.com/",
+					"https://auth.brand-a.example.com/",
+					"https://auth.brand-b.example.com/",
 				}, nil
 			},
 		}
 
-		err := v.validateIssuerWithResolver(context.Background(), "https://tenant1.auth0.com/")
+		err := v.validateIssuerWithResolver(context.Background(), "https://auth.brand-a.example.com/")
 		assert.NoError(t, err)
 
 		err = v.validateIssuerWithResolver(context.Background(), "https://unknown.auth0.com/")
@@ -1025,7 +1025,7 @@ func TestValidateIssuerWithResolver(t *testing.T) {
 			},
 		}
 
-		err := v.validateIssuerWithResolver(context.Background(), "https://tenant1.auth0.com/")
+		err := v.validateIssuerWithResolver(context.Background(), "https://auth.brand-a.example.com/")
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to resolve issuers")
 		assert.Contains(t, err.Error(), "database connection failed")
@@ -1033,7 +1033,7 @@ func TestValidateIssuerWithResolver(t *testing.T) {
 
 	t.Run("returns error when issuer is empty", func(t *testing.T) {
 		v := &Validator{
-			expectedIssuers: []string{"https://tenant1.auth0.com/"},
+			expectedIssuers: []string{"https://auth.brand-a.example.com/"},
 		}
 
 		err := v.validateIssuerWithResolver(context.Background(), "")
@@ -1044,13 +1044,13 @@ func TestValidateIssuerWithResolver(t *testing.T) {
 
 func TestValidateToken_WithIssuersResolver(t *testing.T) {
 	const (
-		tenant1Issuer = "https://tenant1.auth0.com/"
-		tenant2Issuer = "https://tenant2.auth0.com/"
-		audience      = "https://api.example.com/"
+		brandAIssuer = "https://auth.brand-a.example.com/"
+		brandBIssuer = "https://auth.brand-b.example.com/"
+		audience     = "https://api.example.com/"
 	)
 
-	// Generate token dynamically with tenant1 issuer
-	tenant1Token := generateTestToken(t, tenant1Issuer, audience, []byte("secret"))
+	// Generate token dynamically with brandA issuer
+	brandAToken := generateTestToken(t, brandAIssuer, audience, []byte("secret"))
 
 	t.Run("successfully validates token with dynamic resolver", func(t *testing.T) {
 		// Track that issuer was added to context
@@ -1067,20 +1067,20 @@ func TestValidateToken_WithIssuersResolver(t *testing.T) {
 			WithKeyFunc(keyFunc),
 			WithAlgorithm(HS256),
 			WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-				return []string{tenant1Issuer, tenant2Issuer}, nil
+				return []string{brandAIssuer, brandBIssuer}, nil
 			}),
 			WithAudience(audience),
 		)
 		require.NoError(t, err)
 
-		claims, err := v.ValidateToken(context.Background(), tenant1Token)
+		claims, err := v.ValidateToken(context.Background(), brandAToken)
 
 		assert.NoError(t, err)
 		assert.NotNil(t, claims)
-		assert.Equal(t, tenant1Issuer, receivedIssuer, "issuer should be passed to keyFunc via context")
+		assert.Equal(t, brandAIssuer, receivedIssuer, "issuer should be passed to keyFunc via context")
 
 		validatedClaims := claims.(*ValidatedClaims)
-		assert.Equal(t, tenant1Issuer, validatedClaims.RegisteredClaims.Issuer)
+		assert.Equal(t, brandAIssuer, validatedClaims.RegisteredClaims.Issuer)
 	})
 
 	t.Run("rejects token when resolver does not allow issuer", func(t *testing.T) {
@@ -1088,14 +1088,14 @@ func TestValidateToken_WithIssuersResolver(t *testing.T) {
 			WithKeyFunc(func(context.Context) (any, error) { return []byte("secret"), nil }),
 			WithAlgorithm(HS256),
 			WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-				// Only allow tenant2, not tenant1
-				return []string{tenant2Issuer}, nil
+				// Only allow brandB, not brandA
+				return []string{brandBIssuer}, nil
 			}),
 			WithAudience(audience),
 		)
 		require.NoError(t, err)
 
-		claims, err := v.ValidateToken(context.Background(), tenant1Token)
+		claims, err := v.ValidateToken(context.Background(), brandAToken)
 
 		assert.Error(t, err)
 		assert.Nil(t, claims)
@@ -1114,7 +1114,7 @@ func TestValidateToken_WithIssuersResolver(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		claims, err := v.ValidateToken(context.Background(), tenant1Token)
+		claims, err := v.ValidateToken(context.Background(), brandAToken)
 
 		assert.Error(t, err)
 		assert.Nil(t, claims)
@@ -1131,7 +1131,7 @@ func TestValidateToken_WithIssuersResolver(t *testing.T) {
 			WithKeyFunc(func(context.Context) (any, error) { return []byte("secret"), nil }),
 			WithAlgorithm(HS256),
 			WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-				return []string{tenant1Issuer}, nil
+				return []string{brandAIssuer}, nil
 			}),
 			WithAudience(audience),
 		)
