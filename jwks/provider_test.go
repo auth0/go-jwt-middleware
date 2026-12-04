@@ -1667,6 +1667,112 @@ func TestProviders_AllKeysCannotBeParsed(t *testing.T) {
 	}
 }
 
+// TestProviders_StillFailOnKeysOfASupportedTypeThatAreMalformed verifies that only keys of a type
+// the library does not understand are left out: a malformed key of a supported type, or an entry
+// that is not a key, still makes the JWKS fail to load, as it did before.
+func TestProviders_StillFailOnKeysOfASupportedTypeThatAreMalformed(t *testing.T) {
+	signingKey := newTestSigningKey(t, "signing-key")
+	publicKey, err := jwk.PublicKeyOf(signingKey)
+	require.NoError(t, err)
+	publicKeyJSON, err := json.Marshal(publicKey)
+	require.NoError(t, err)
+
+	tests := map[string]string{
+		"an RSA key without an exponent": `{"kty":"RSA","kid":"signing-key","n":"AQAB"}`,
+		"a key without a type":           `{"kid":"no-type"}`,
+		"an entry that is not a key":     `"not a key"`,
+		"a null entry":                   `null`,
+	}
+
+	for name, entry := range tests {
+		// A key of an unknown type is present as well, so that the keys that can be left out are tried.
+		jwksJSON := fmt.Sprintf(`{"keys":[{"kty":"XYZ","kid":"unknown-key"},%s,%s]}`, entry, publicKeyJSON)
+		server := newJWKSServer(t, serveJWKS(jwksJSON))
+		issuerURL, err := url.Parse(server.URL)
+		require.NoError(t, err)
+
+		for providerName, keyFunc := range keyFuncsFor(t, issuerURL) {
+			t.Run(providerName+" fails with "+name, func(t *testing.T) {
+				_, err := keyFunc(context.Background())
+				require.Error(t, err)
+			})
+		}
+	}
+}
+
+// TestParseJWKS_NothingToLeaveOut verifies that a JWKS that does not parse, and from which there
+// is no key of an unsupported type to leave out, returns the original parse error.
+func TestParseJWKS_NothingToLeaveOut(t *testing.T) {
+	tests := map[string]string{
+		"a document that is not JSON":        `not json`,
+		"a document that is not an object":   `[]`,
+		"a document without a keys member":   `{"kid":"a"}`,
+		"a keys member that is not a list":   `{"keys":"a"}`,
+		"only keys of a supported type":      `{"keys":[{"kty":"RSA","kid":"a"}]}`,
+		"a key set with a malformed RSA key": `{"keys":[{"kty":"RSA","kid":"a","n":"AQAB"}]}`,
+		"a kty that is not a string":         `{"keys":[{"kty":7,"kid":"a"}]}`,
+	}
+
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, wantErr := jwk.Parse([]byte(body))
+			require.Error(t, wantErr)
+
+			_, err := parseJWKS([]byte(body), func(b []byte) (jwk.Set, error) { return jwk.Parse(b) })
+			require.Error(t, err)
+			assert.Equal(t, wantErr.Error(), err.Error())
+		})
+	}
+}
+
+// TestFetchJWKS_Errors verifies the errors returned when the JWKS cannot be fetched. They are the
+// ones jwk.Fetch returns.
+func TestFetchJWKS_Errors(t *testing.T) {
+	t.Run("the request cannot be created", func(t *testing.T) {
+		_, err := fetchJWKS(context.Background(), http.DefaultClient, "http://example.com/\x7f")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "jwk.Fetch: failed to create new request")
+	})
+
+	t.Run("the request fails", func(t *testing.T) {
+		server := httptest.NewServer(http.NotFoundHandler())
+		jwksURL := server.URL
+		server.Close()
+
+		_, err := fetchJWKS(context.Background(), http.DefaultClient, jwksURL)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "jwk.Fetch: request failed")
+	})
+
+	t.Run("the body cannot be read", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(truncatedBody))
+		t.Cleanup(server.Close)
+
+		_, err := fetchJWKS(context.Background(), http.DefaultClient, server.URL)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "jwk.Fetch: failed to read response body")
+	})
+}
+
+// TestCachingProvider_JWKSBodyCannotBeRead verifies that a body that cannot be read fails the load.
+func TestCachingProvider_JWKSBodyCannotBeRead(t *testing.T) {
+	server := newJWKSServer(t, truncatedBody)
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	provider, err := NewCachingProvider(WithIssuerURL(issuerURL))
+	require.NoError(t, err)
+
+	_, err = provider.KeyFunc(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to parse JWKS")
+}
+
+// truncatedBody announces a longer body than it sends, so that reading the body fails.
+func truncatedBody(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Length", "100")
+	_, _ = w.Write([]byte(`{"keys"`))
+}
+
 // TestProviders_EmptyJWKS verifies that a JWKS without any keys still loads as an empty set.
 func TestProviders_EmptyJWKS(t *testing.T) {
 	server := newJWKSServer(t, serveJWKS(`{"keys":[]}`))

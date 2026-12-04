@@ -3,6 +3,7 @@ package jwks
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/auth0/go-jwt-middleware/v3/internal/oidc"
@@ -132,29 +134,78 @@ func fetchJWKS(ctx context.Context, client *http.Client, jwksURI string) (jwk.Se
 		return nil, fmt.Errorf("jwk.Fetch: failed to read response body for %q: %w", jwksURI, err)
 	}
 
-	return parseSkippingUnparseableKeys(func(options ...jwk.ParseOption) (jwk.Set, error) {
-		return jwk.Parse(body, options...)
+	return parseJWKS(body, func(b []byte) (jwk.Set, error) {
+		return jwk.Parse(b)
 	})
 }
 
-// parseSkippingUnparseableKeys parses a JWKS while skipping the keys that cannot be parsed.
-// If that leaves no key at all, the keys were all unusable, and the error of a regular parse
-// is returned, which is what happened before keys were skipped. A JWKS that has no keys at all
-// still results in an empty set.
-func parseSkippingUnparseableKeys(parse func(options ...jwk.ParseOption) (jwk.Set, error)) (jwk.Set, error) {
-	set, err := parse(jwk.WithIgnoreParseError(true))
-	if err != nil {
-		return nil, err
-	}
-	if set.Len() > 0 {
+// parseJWKS parses a JWKS. A JWKS that parses is returned as is. If it does not parse and it holds
+// keys of a type that jwx does not support (the key types are RSA, EC, OKP and oct), those keys
+// are left out and the rest is parsed again, so that they do not prevent the other keys in the
+// set from being used. Any other problem, such as a malformed key of a supported type, still
+// fails. If no key of a supported type is left, the error of the original parse is returned, as
+// before keys were left out.
+func parseJWKS(body []byte, parse func([]byte) (jwk.Set, error)) (jwk.Set, error) {
+	set, err := parse(body)
+	if err == nil {
 		return set, nil
 	}
 
-	if _, err := parse(); err != nil {
+	filtered, ok := withoutUnsupportedKeyTypes(body)
+	if !ok {
+		return nil, err
+	}
+
+	set, filteredErr := parse(filtered)
+	if filteredErr != nil {
+		return nil, filteredErr
+	}
+	if set.Len() == 0 {
 		return nil, err
 	}
 
 	return set, nil
+}
+
+// withoutUnsupportedKeyTypes returns the JWKS without the keys that have a "kty" that jwx does not
+// support. It reports false when there is nothing to leave out, in which case the JWKS is not
+// returned. Entries that are not a JSON object or that have no "kty" string are kept, so that they
+// still make the JWKS fail to parse.
+func withoutUnsupportedKeyTypes(body []byte) ([]byte, bool) {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(body, &members); err != nil {
+		return nil, false
+	}
+
+	var entries []json.RawMessage
+	if err := json.Unmarshal(members["keys"], &entries); err != nil {
+		return nil, false
+	}
+
+	supported := map[string]struct{}{
+		jwa.RSA().String():      {},
+		jwa.EC().String():       {},
+		jwa.OKP().String():      {},
+		jwa.OctetSeq().String(): {},
+	}
+
+	kept := make([][]byte, 0, len(entries))
+	for _, entry := range entries {
+		var header struct {
+			KeyType *string `json:"kty"`
+		}
+		if err := json.Unmarshal(entry, &header); err == nil && header.KeyType != nil {
+			if _, ok := supported[*header.KeyType]; !ok {
+				continue
+			}
+		}
+		kept = append(kept, entry)
+	}
+	if len(kept) == len(entries) {
+		return nil, false
+	}
+
+	return []byte(`{"keys":[` + string(bytes.Join(kept, []byte(","))) + `]}`), true
 }
 
 // jwxCache wraps jwx's Cache to implement our Cache interface with proper concurrency handling.
@@ -287,18 +338,15 @@ func (c *jwxCache) fetchWithCacheControl(ctx context.Context, jwksURI string) (j
 	// 1MB is generous for JWKS (typically <10KB)
 	limitedBody := io.LimitReader(resp.Body, 1*1024*1024)
 
-	// Parse JWKS from response body. Keys that cannot be parsed, such as keys of a type
-	// that jwx does not support, are skipped so that they do not prevent the other keys
-	// in the set from being used.
-	var body bytes.Buffer
-	reader := io.TeeReader(limitedBody, &body)
-	first := true
-	set, err := parseSkippingUnparseableKeys(func(options ...jwk.ParseOption) (jwk.Set, error) {
-		if first {
-			first = false
-			return jwk.ParseReader(reader, options...)
-		}
-		return jwk.ParseReader(bytes.NewReader(body.Bytes()), options...)
+	body, err := io.ReadAll(limitedBody)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to parse JWKS: %w", err)
+	}
+
+	// Keys of a type that jwx does not support are left out, so that they do not prevent
+	// the other keys in the set from being used.
+	set, err := parseJWKS(body, func(b []byte) (jwk.Set, error) {
+		return jwk.ParseReader(bytes.NewReader(b))
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to parse JWKS: %w", err)
