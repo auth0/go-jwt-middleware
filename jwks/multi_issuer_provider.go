@@ -84,16 +84,17 @@ type IssuerKeyConfig struct {
 //	    validator.WithAudience("https://api.example.com"),
 //	)
 type MultiIssuerProvider struct {
-	mu                  sync.RWMutex
-	providers           map[string]*providerEntry
-	lruList             *list.List // LRU list for eviction
-	maxProviders        int        // Maximum number of cached providers (default: 100)
-	cacheTTL            time.Duration
-	httpClient          *http.Client
-	cache               Cache                       // Optional: custom cache shared by all issuers
-	staticKeys          map[string]jwk.Set          // Pre-built JWK sets for symmetric issuers
-	issuerKeyConfigs    map[string]*IssuerKeyConfig // Configuration for symmetric issuers
-	strictJWKSURIOrigin bool                        // Require jwks_uri to share scheme+host with issuer
+	mu                          sync.RWMutex
+	providers                   map[string]*providerEntry
+	lruList                     *list.List // LRU list for eviction
+	maxProviders                int        // Maximum number of cached providers (default: 100)
+	cacheTTL                    time.Duration
+	httpClient                  *http.Client
+	cache                       Cache                       // Optional: custom cache shared by all issuers
+	staticKeys                  map[string]jwk.Set          // Pre-built JWK sets for symmetric issuers
+	issuerKeyConfigs            map[string]*IssuerKeyConfig // Configuration for symmetric issuers
+	strictJWKSURIOrigin         bool                        // Require jwks_uri to share scheme+host with issuer
+	unknownKeyIDRefetchInterval time.Duration
 }
 
 // providerEntry wraps a CachingProvider with metadata for LRU tracking
@@ -124,9 +125,10 @@ type providerEntry struct {
 //	}
 func NewMultiIssuerProvider(opts ...MultiIssuerProviderOption) (*MultiIssuerProvider, error) {
 	config := &multiIssuerConfig{
-		cacheTTL:     15 * time.Minute, // Default to 15 minutes
-		httpClient:   &http.Client{Timeout: 30 * time.Second},
-		maxProviders: 100, // Default: 100 providers (recommended for MCD scenarios)
+		cacheTTL:                    15 * time.Minute, // Default to 15 minutes
+		httpClient:                  &http.Client{Timeout: 30 * time.Second},
+		maxProviders:                100, // Default: 100 providers (recommended for MCD scenarios)
+		unknownKeyIDRefetchInterval: 5 * time.Minute,
 	}
 
 	// Apply all options
@@ -149,15 +151,16 @@ func NewMultiIssuerProvider(opts ...MultiIssuerProviderOption) (*MultiIssuerProv
 	}
 
 	return &MultiIssuerProvider{
-		providers:           make(map[string]*providerEntry),
-		lruList:             list.New(),
-		maxProviders:        config.maxProviders,
-		cacheTTL:            config.cacheTTL,
-		httpClient:          config.httpClient,
-		cache:               config.cache,
-		staticKeys:          staticKeys,
-		issuerKeyConfigs:    issuerKeyConfigs,
-		strictJWKSURIOrigin: config.strictJWKSURIOrigin,
+		providers:                   make(map[string]*providerEntry),
+		lruList:                     list.New(),
+		maxProviders:                config.maxProviders,
+		cacheTTL:                    config.cacheTTL,
+		httpClient:                  config.httpClient,
+		cache:                       config.cache,
+		staticKeys:                  staticKeys,
+		issuerKeyConfigs:            issuerKeyConfigs,
+		strictJWKSURIOrigin:         config.strictJWKSURIOrigin,
+		unknownKeyIDRefetchInterval: config.unknownKeyIDRefetchInterval,
 	}, nil
 }
 
@@ -243,6 +246,7 @@ func (p *MultiIssuerProvider) getOrCreateProvider(issuer string) (*providerEntry
 		WithIssuerURL(issuerURL),
 		WithCacheTTL(p.cacheTTL),
 		WithCustomClient(p.httpClient),
+		WithUnknownKeyIDRefetchInterval(p.unknownKeyIDRefetchInterval),
 	}
 
 	// Add custom cache if provided
