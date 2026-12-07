@@ -11,11 +11,19 @@ import (
 
 func TestReconstructRequestURL(t *testing.T) {
 	t.Run("no proxy config - uses request URL directly", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/api/resource", nil)
+
+		url := reconstructRequestURL(req, nil)
+
+		assert.Equal(t, "http://backend:8080/api/resource", url)
+	})
+
+	t.Run("no proxy config - strips query string", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/api/resource?page=1", nil)
 
 		url := reconstructRequestURL(req, nil)
 
-		assert.Equal(t, "http://backend:8080/api/resource?page=1", url)
+		assert.Equal(t, "http://backend:8080/api/resource", url)
 	})
 
 	t.Run("proxy config with all flags false - uses request URL directly", func(t *testing.T) {
@@ -137,7 +145,7 @@ func TestReconstructRequestURL(t *testing.T) {
 		assert.Equal(t, "https://api.example.com/resource", url)
 	})
 
-	t.Run("with query string", func(t *testing.T) {
+	t.Run("with query string - stripped", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/resource?page=1&limit=10", nil)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		req.Header.Set("X-Forwarded-Host", "api.example.com")
@@ -149,7 +157,7 @@ func TestReconstructRequestURL(t *testing.T) {
 
 		url := reconstructRequestURL(req, config)
 
-		assert.Equal(t, "https://api.example.com/resource?page=1&limit=10", url)
+		assert.Equal(t, "https://api.example.com/resource", url)
 	})
 
 	t.Run("RFC 7239 Forwarded header - proto and host", func(t *testing.T) {
@@ -542,4 +550,77 @@ func TestProxyConfigurationOptions(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, customConfig, m.trustedProxies)
 	})
+}
+
+func TestReconstructRequestURL_QueryAndEncodedPath(t *testing.T) {
+	t.Run("query stripped with Forwarded header", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/resource?page=1", nil)
+		req.Header.Set("Forwarded", "proto=https;host=api.example.com")
+
+		url := reconstructRequestURL(req, &TrustedProxyConfig{TrustForwarded: true})
+
+		assert.Equal(t, "https://api.example.com/resource", url)
+	})
+
+	t.Run("query stripped with X-Forwarded-Prefix", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/resource?page=1", nil)
+		req.Header.Set("X-Forwarded-Prefix", "/api/v1")
+
+		url := reconstructRequestURL(req, &TrustedProxyConfig{TrustXForwardedPrefix: true})
+
+		assert.Equal(t, "http://backend:8080/api/v1/resource", url)
+	})
+
+	t.Run("empty query marker stripped", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/resource?", nil)
+
+		assert.Equal(t, "http://backend:8080/resource", reconstructRequestURL(req, nil))
+	})
+
+	t.Run("encoded path preserved without proxy config", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/a%2Fb/caf%C3%A9?x=1", nil)
+
+		assert.Equal(t, "http://backend:8080/a%2Fb/caf%C3%A9", reconstructRequestURL(req, nil))
+	})
+
+	t.Run("encoded path preserved with proxy config", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/a%2Fb?x=1", nil)
+		req.Header.Set("X-Forwarded-Host", "api.example.com")
+
+		url := reconstructRequestURL(req, &TrustedProxyConfig{TrustXForwardedHost: true})
+
+		assert.Equal(t, "http://api.example.com/a%2Fb", url)
+	})
+}
+
+func TestReconstructRequestURL_RejectsDelimitersInForwardedValues(t *testing.T) {
+	tests := []struct {
+		name    string
+		header  string
+		value   string
+		config  *TrustedProxyConfig
+		wantURL string
+	}{
+		{"X-Forwarded-Host with path and query", "X-Forwarded-Host", "api.example.com/x?", &TrustedProxyConfig{TrustXForwardedHost: true}, "http://backend:8080/resource"},
+		{"X-Forwarded-Host with fragment", "X-Forwarded-Host", "api.example.com#", &TrustedProxyConfig{TrustXForwardedHost: true}, "http://backend:8080/resource"},
+		{"X-Forwarded-Host with userinfo", "X-Forwarded-Host", "user@api.example.com", &TrustedProxyConfig{TrustXForwardedHost: true}, "http://backend:8080/resource"},
+		{"Forwarded host with query", "Forwarded", "proto=https;host=\"api.example.com/x?\"", &TrustedProxyConfig{TrustForwarded: true}, "https://backend:8080/resource"},
+		{"X-Forwarded-Proto with host and query", "X-Forwarded-Proto", "https://evil.example/x?", &TrustedProxyConfig{TrustXForwardedProto: true}, "http://backend:8080/resource"},
+		{"X-Forwarded-Proto with fragment", "X-Forwarded-Proto", "https://evil.example/x#", &TrustedProxyConfig{TrustXForwardedProto: true}, "http://backend:8080/resource"},
+		{"X-Forwarded-Proto unknown scheme", "X-Forwarded-Proto", "ftp", &TrustedProxyConfig{TrustXForwardedProto: true}, "http://backend:8080/resource"},
+		{"Forwarded proto with host and query", "Forwarded", "proto=\"https://evil.example/x?\"", &TrustedProxyConfig{TrustForwarded: true}, "http://backend:8080/resource"},
+		{"Forwarded proto with fragment", "Forwarded", "proto=https://evil.example/x#", &TrustedProxyConfig{TrustForwarded: true}, "http://backend:8080/resource"},
+		{"X-Forwarded-Proto uppercase is normalized", "X-Forwarded-Proto", "HTTPS", &TrustedProxyConfig{TrustXForwardedProto: true}, "https://backend:8080/resource"},
+		{"X-Forwarded-Prefix with query", "X-Forwarded-Prefix", "/x?", &TrustedProxyConfig{TrustXForwardedPrefix: true}, "http://backend:8080/resource"},
+		{"X-Forwarded-Prefix with fragment", "X-Forwarded-Prefix", "/x#", &TrustedProxyConfig{TrustXForwardedPrefix: true}, "http://backend:8080/resource"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://backend:8080/resource", nil)
+			req.Header.Set(tt.header, tt.value)
+
+			assert.Equal(t, tt.wantURL, reconstructRequestURL(req, tt.config))
+		})
+	}
 }

@@ -155,6 +155,9 @@ func WithRFC7239Proxy() Option {
 // When no proxy config is set or all flags are false (secure default),
 // it uses the request URL as-is without trusting any forwarded headers.
 //
+// Per RFC 9449 Section 4.3, the query and fragment components are excluded from
+// the result, because the htu claim in a DPoP proof must not contain them.
+//
 // Per RFC 9449 and RFC 3986 Section 6.2.3, default ports are normalized:
 // - http://example.com:80/ → http://example.com/
 // - https://example.com:443/ → https://example.com/
@@ -165,18 +168,14 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 		scheme = "http"
 	}
 	host := r.Host
-	path := r.URL.Path
-	query := r.URL.RawQuery
+	// EscapedPath keeps the encoding the client sent (e.g. %2F), which the htu claim is compared against.
+	path := r.URL.EscapedPath()
 	pathPrefix := ""
 
 	// If no proxy config or all flags false, use request URL as-is (secure default)
 	if config == nil || !config.hasAnyTrustedHeaders() {
 		host = normalizePort(host, scheme)
-		url := scheme + "://" + host + path
-		if query != "" {
-			url += "?" + query
-		}
-		return url
+		return scheme + "://" + host + path
 	}
 
 	forwardedScheme := ""
@@ -186,6 +185,13 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 	if config.TrustForwarded {
 		if forwarded := r.Header.Get("Forwarded"); forwarded != "" {
 			forwardedScheme, forwardedHost = parseForwardedHeader(forwarded)
+			if !isValidForwardedHost(forwardedHost) {
+				forwardedHost = ""
+			}
+			if !isValidForwardedScheme(forwardedScheme) {
+				forwardedScheme = ""
+			}
+			forwardedScheme = strings.ToLower(forwardedScheme)
 			if forwardedScheme != "" {
 				scheme = forwardedScheme
 			}
@@ -198,19 +204,27 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 	// 2. Try X-Forwarded-* headers (most common) - only if Forwarded didn't provide values
 	if config.TrustXForwardedProto && forwardedScheme == "" {
 		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-			scheme = getLeftmost(proto)
+			if p := getLeftmost(proto); isValidForwardedScheme(p) {
+				scheme = strings.ToLower(p)
+			}
 		}
 	}
 
 	if config.TrustXForwardedHost && forwardedHost == "" {
 		if hostHeader := r.Header.Get("X-Forwarded-Host"); hostHeader != "" {
-			host = getLeftmost(hostHeader)
+			if h := getLeftmost(hostHeader); isValidForwardedHost(h) {
+				host = h
+			}
 		}
 	}
 
 	if config.TrustXForwardedPrefix {
 		if prefix := r.Header.Get("X-Forwarded-Prefix"); prefix != "" {
 			pathPrefix = getLeftmost(prefix)
+			// A query or fragment delimiter would be dropped by htu comparison and hide the real path.
+			if strings.ContainsAny(pathPrefix, "?#") {
+				pathPrefix = ""
+			}
 			// Ensure prefix starts with / and doesn't end with /
 			if !strings.HasPrefix(pathPrefix, "/") {
 				pathPrefix = "/" + pathPrefix
@@ -224,12 +238,20 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 
 	// 4. Build reconstructed URL with optional prefix
 	fullPath := pathPrefix + path
-	reconstructed := scheme + "://" + host + fullPath
-	if query != "" {
-		reconstructed += "?" + query
-	}
+	return scheme + "://" + host + fullPath
+}
 
-	return reconstructed
+// isValidForwardedHost reports whether a forwarded host value is a bare host[:port].
+// Values containing path, query, fragment or userinfo delimiters are rejected so that a
+// forwarded header cannot change which part of the URL is compared for DPoP htu validation.
+func isValidForwardedHost(host string) bool {
+	return host != "" && !strings.ContainsAny(host, "/?#@\\ ")
+}
+
+// isValidForwardedScheme reports whether a forwarded scheme is http or https. Any other value
+// (such as one containing "://" or a "?") could change which part of the URL is compared.
+func isValidForwardedScheme(scheme string) bool {
+	return strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
 }
 
 // getLeftmost extracts the leftmost value from a comma-separated header.

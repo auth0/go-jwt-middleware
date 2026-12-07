@@ -2011,3 +2011,90 @@ func TestCheckTokenWithDPoP_RFC9449_Section7_1_DPoPSchemeRequiresCnfClaim(t *tes
 		})
 	}
 }
+
+func TestNormalizeHTU(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+		ok   bool
+	}{
+		{"plain", "https://api.example.com/resource", "https://api.example.com/resource", true},
+		{"query stripped", "https://api.example.com/resource?a=1&b=2", "https://api.example.com/resource", true},
+		{"fragment stripped", "https://api.example.com/resource#frag", "https://api.example.com/resource", true},
+		{"query and fragment stripped", "https://api.example.com/resource?a=1#frag", "https://api.example.com/resource", true},
+		{"empty path becomes slash", "https://api.example.com", "https://api.example.com/", true},
+		{"empty path with query", "https://api.example.com?a=1", "https://api.example.com/", true},
+		{"scheme and host lowercased", "HTTPS://API.Example.COM/Resource", "https://api.example.com/Resource", true},
+		{"path case preserved", "https://api.example.com/Resource", "https://api.example.com/Resource", true},
+		{"default https port removed", "https://api.example.com:443/resource", "https://api.example.com/resource", true},
+		{"default http port removed", "http://api.example.com:80/resource", "http://api.example.com/resource", true},
+		{"non default port kept", "http://api.example.com:8080/resource", "http://api.example.com:8080/resource", true},
+		{"https on port 80 kept", "https://api.example.com:80/resource", "https://api.example.com:80/resource", true},
+		{"ipv6 host", "http://[::1]:8080/resource", "http://[::1]:8080/resource", true},
+		{"percent escape hex uppercased", "https://api.example.com/caf%c3%a9", "https://api.example.com/caf%C3%A9", true},
+		{"unreserved escape decoded", "https://api.example.com/%61%2Db%7E", "https://api.example.com/a-b~", true},
+		{"encoded slash kept encoded", "https://api.example.com/a%2fb", "https://api.example.com/a%2Fb", true},
+		{"raw non ascii is encoded", "https://api.example.com/café", "https://api.example.com/caf%C3%A9", true},
+		{"unbracketed host with extra colon rejected", "https://api.example.com:443:443/x", "", false},
+		{"empty hostname with port rejected", "https://:443/x", "", false},
+		{"userinfo rejected", "https://user:pass@api.example.com/resource", "", false},
+		{"relative url rejected", "/resource", "", false},
+		{"missing host rejected", "https:///resource", "", false},
+		{"empty rejected", "", "", false},
+		{"invalid escape rejected", "https://api.example.com/%zz", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := normalizeHTU(tt.in)
+			assert.Equal(t, tt.ok, ok)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestHTMAndHTUValidation_HTUComparison(t *testing.T) {
+	tests := []struct {
+		name       string
+		htu        string
+		requestURL string
+		wantMatch  bool
+	}{
+		{"exact match", "https://api.example.com/resource", "https://api.example.com/resource", true},
+		{"request has query", "https://api.example.com/resource", "https://api.example.com/resource?page=1", true},
+		{"proof has query", "https://api.example.com/resource?page=1", "https://api.example.com/resource", true},
+		{"both have different queries", "https://api.example.com/resource?a=1", "https://api.example.com/resource?b=2", true},
+		{"proof has fragment", "https://api.example.com/resource#frag", "https://api.example.com/resource", true},
+		{"htu without trailing slash matches root", "https://api.example.com", "https://api.example.com/", true},
+		{"encoding case differs", "https://api.example.com/caf%c3%a9", "https://api.example.com/caf%C3%A9", true},
+		{"unreserved escape equals literal", "https://api.example.com/%61bc", "https://api.example.com/abc", true},
+		{"different path", "https://api.example.com/other", "https://api.example.com/resource?page=1", false},
+		{"path with query smuggled in htu", "https://api.example.com/resource?/other", "https://api.example.com/other", false},
+		{"different host", "https://evil.example.com/resource", "https://api.example.com/resource", false},
+		{"different scheme", "http://api.example.com/resource", "https://api.example.com/resource", false},
+		{"different port", "https://api.example.com:8443/resource", "https://api.example.com/resource", false},
+		{"encoded slash differs from slash", "https://api.example.com/a%2Fb", "https://api.example.com/a/b", false},
+		{"trailing slash differs", "https://api.example.com/resource/", "https://api.example.com/resource", false},
+		{"path case differs", "https://api.example.com/Resource", "https://api.example.com/resource", false},
+		{"unparseable htu", "://bad", "https://api.example.com/resource", false},
+		{"empty htu", "", "https://api.example.com/resource", false},
+	}
+
+	c := &Core{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			claims := &mockDPoPProofClaims{htm: "GET", htu: tt.htu}
+
+			err := c.validateHTMAndHTU(claims, "GET", tt.requestURL)
+
+			if tt.wantMatch {
+				assert.NoError(t, err)
+				return
+			}
+			var validationErr *ValidationError
+			require.ErrorAs(t, err, &validationErr)
+			assert.Equal(t, ErrorCodeDPoPHTUMismatch, validationErr.Code)
+		})
+	}
+}
