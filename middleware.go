@@ -265,7 +265,7 @@ func (m *JWTMiddleware) validateToken(r *http.Request, tokenWithScheme Extracted
 	}
 
 	// Build full request URL for HTU validation using secure reconstruction
-	requestURL := reconstructRequestURL(r, m.trustedProxies)
+	requestURL := reconstructRequestURL(r, m.trustedProxies, m.logger)
 
 	// Validate token with DPoP support (handles both Bearer and DPoP tokens)
 	// Pass authScheme for RFC 9449 Section 6.1 compliance

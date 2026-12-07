@@ -162,7 +162,10 @@ func WithRFC7239Proxy() Option {
 // - http://example.com:80/ → http://example.com/
 // - https://example.com:443/ → https://example.com/
 // - Non-standard ports are preserved: http://example.com:8080/ → http://example.com:8080/
-func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
+//
+// The logger is optional (nil is allowed). When set, forwarded header values that are ignored
+// because they are invalid are logged at debug level.
+func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig, logger Logger) string {
 	scheme := "https"
 	if r.TLS == nil {
 		scheme = "http"
@@ -185,10 +188,12 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 	if config.TrustForwarded {
 		if forwarded := r.Header.Get("Forwarded"); forwarded != "" {
 			forwardedScheme, forwardedHost = parseForwardedHeader(forwarded)
-			if !isValidForwardedHost(forwardedHost) {
+			if forwardedHost != "" && !isValidForwardedHost(forwardedHost) {
+				logIgnoredForwardedValue(logger, "Forwarded host", forwardedHost)
 				forwardedHost = ""
 			}
-			if !isValidForwardedScheme(forwardedScheme) {
+			if forwardedScheme != "" && !isValidForwardedScheme(forwardedScheme) {
+				logIgnoredForwardedValue(logger, "Forwarded proto", forwardedScheme)
 				forwardedScheme = ""
 			}
 			forwardedScheme = strings.ToLower(forwardedScheme)
@@ -206,6 +211,8 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
 			if p := getLeftmost(proto); isValidForwardedScheme(p) {
 				scheme = strings.ToLower(p)
+			} else {
+				logIgnoredForwardedValue(logger, "X-Forwarded-Proto", p)
 			}
 		}
 	}
@@ -214,6 +221,8 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 		if hostHeader := r.Header.Get("X-Forwarded-Host"); hostHeader != "" {
 			if h := getLeftmost(hostHeader); isValidForwardedHost(h) {
 				host = h
+			} else {
+				logIgnoredForwardedValue(logger, "X-Forwarded-Host", h)
 			}
 		}
 	}
@@ -223,6 +232,7 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 			pathPrefix = getLeftmost(prefix)
 			// A query or fragment delimiter would be dropped by htu comparison and hide the real path.
 			if strings.ContainsAny(pathPrefix, "?#") {
+				logIgnoredForwardedValue(logger, "X-Forwarded-Prefix", pathPrefix)
 				pathPrefix = ""
 			}
 			// Ensure prefix starts with / and doesn't end with /
@@ -239,6 +249,14 @@ func reconstructRequestURL(r *http.Request, config *TrustedProxyConfig) string {
 	// 4. Build reconstructed URL with optional prefix
 	fullPath := pathPrefix + path
 	return scheme + "://" + host + fullPath
+}
+
+// logIgnoredForwardedValue logs, at debug level, that a forwarded header value was ignored.
+// Without it, a proxy that sends a malformed value only shows up as a DPoP htu mismatch.
+func logIgnoredForwardedValue(logger Logger, header, value string) {
+	if logger != nil {
+		logger.Debug("ignoring invalid forwarded header value", "header", header, "value", value)
+	}
 }
 
 // isValidForwardedHost reports whether a forwarded host value is a bare host[:port].
