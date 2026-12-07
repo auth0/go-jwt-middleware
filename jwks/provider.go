@@ -476,6 +476,16 @@ func parseCacheControl(cacheControl string) time.Duration {
 func (c *jwxCache) backgroundRefresh(ctx context.Context, jwksURI string, cached *cachedJWKS) {
 	defer cached.refreshing.Store(false)
 
+	cached.fetchMu.Lock()
+	defer cached.fetchMu.Unlock()
+
+	c.cacheMu.RLock()
+	alreadyRefreshed := time.Now().Before(cached.refreshAt)
+	c.cacheMu.RUnlock()
+	if alreadyRefreshed {
+		return
+	}
+
 	// Bound the background refresh with its own timeout. ctx is detached from the
 	// request's cancellation by the caller, so only this timeout applies.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
