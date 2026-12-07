@@ -59,7 +59,7 @@ middleware, err := jwtmiddleware.New(
 
 ## Why This Matters for DPoP
 
-DPoP proof validation requires matching the `htu` (HTTP URI) claim in the DPoP proof against the actual request URL. When behind a proxy:
+DPoP proof validation requires matching the `htu` (HTTP URI) claim in the DPoP proof against the actual request URL, ignoring any query and fragment. When behind a proxy:
 
 ```
 Client Request:       https://api.example.com/api/v1/users
