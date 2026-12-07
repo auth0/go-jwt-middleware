@@ -320,10 +320,16 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 		return nil, fmt.Errorf("could not fetch JWKS: %w", err)
 	}
 
-	// Respect Cache-Control max-age from the JWKS endpoint.
-	// - If max-age > configured TTL: extend to max-age (provider allows longer caching)
-	// - If max-age < configured TTL: shorten to max-age (provider needs faster rotation, e.g. key rollover)
-	// - If no Cache-Control header: use configured TTL as-is
+	c.store(cached, set, cacheTTL, now)
+
+	return set, nil
+}
+
+// store caches the set, respecting Cache-Control max-age from the JWKS endpoint.
+// - If max-age > configured TTL: extend to max-age (provider allows longer caching)
+// - If max-age < configured TTL: shorten to max-age (provider needs faster rotation, e.g. key rollover)
+// - If no Cache-Control header: use configured TTL as-is
+func (c *jwxCache) store(cached *cachedJWKS, set jwk.Set, cacheTTL time.Duration, now time.Time) {
 	effectiveTTL := c.refreshTTL
 	if cacheTTL > 0 {
 		if cacheTTL < c.refreshTTL {
@@ -339,8 +345,6 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 	cached.expiresAt = now.Add(effectiveTTL)
 	cached.refreshAt = now.Add(effectiveTTL * 4 / 5) // Refresh at 80% of TTL
 	c.cacheMu.Unlock()
-
-	return set, nil
 }
 
 // fetchWithCacheControl fetches JWKS and extracts TTL from Cache-Control headers.
@@ -447,26 +451,7 @@ func (c *jwxCache) backgroundRefresh(ctx context.Context, jwksURI string, cached
 		return
 	}
 
-	// Respect Cache-Control max-age from the JWKS endpoint.
-	// - If max-age > configured TTL: extend to max-age (provider allows longer caching)
-	// - If max-age < configured TTL: shorten to max-age (provider needs faster rotation, e.g. key rollover)
-	// - If no Cache-Control header: use configured TTL as-is
-	effectiveTTL := c.refreshTTL
-	if cacheTTL > 0 {
-		if cacheTTL < c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP wants shorter TTL - respect key rotation signals
-		} else if cacheTTL > c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP allows longer caching - reduce fetch frequency
-		}
-	}
-
-	// Update cache with fresh data
-	now := time.Now()
-	c.cacheMu.Lock()
-	cached.set = set
-	cached.expiresAt = now.Add(effectiveTTL)
-	cached.refreshAt = now.Add(effectiveTTL * 4 / 5) // Refresh at 80% of TTL
-	c.cacheMu.Unlock()
+	c.store(cached, set, cacheTTL, time.Now())
 }
 
 // CachingProvider handles getting JWKS from the specified IssuerURL
