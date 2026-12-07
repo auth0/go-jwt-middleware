@@ -24,6 +24,7 @@ type contextKey int
 const (
 	// issuerContextKey is the context key for storing the issuer.
 	issuerContextKey contextKey = iota
+	keyIDContextKey
 )
 
 // IssuerFromContext extracts the issuer from the context.
@@ -37,6 +38,14 @@ const (
 func IssuerFromContext(ctx context.Context) (string, bool) {
 	issuer, ok := ctx.Value(issuerContextKey).(string)
 	return issuer, ok
+}
+
+// KeyIDFromContext extracts the unverified kid header of the token being validated.
+// It is set only after the issuer has been validated, so that a JWKS provider can
+// refetch its key set when the kid is unknown.
+func KeyIDFromContext(ctx context.Context) (string, bool) {
+	keyID, ok := ctx.Value(keyIDContextKey).(string)
+	return keyID, ok
 }
 
 // SetIssuerInContext stores the issuer in the context.
@@ -253,6 +262,9 @@ func (v *Validator) ValidateToken(ctx context.Context, tokenString string) (any,
 	// Step 3: Validate issuer BEFORE fetching JWKS (security: prevents SSRF)
 	if err := v.validateIssuerWithResolver(ctx, issuer); err != nil {
 		return nil, core.NewValidationError(core.ErrorCodeInvalidIssuer, "issuer validation failed", err)
+	}
+	if keyID, ok := sigs[0].ProtectedHeaders().KeyID(); ok {
+		ctx = context.WithValue(ctx, keyIDContextKey, keyID)
 	}
 
 	// Step 4: Get the verification key (now safe to fetch from validated issuer)
