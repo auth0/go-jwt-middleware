@@ -332,11 +332,7 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 func (c *jwxCache) store(cached *cachedJWKS, set jwk.Set, cacheTTL time.Duration, now time.Time) {
 	effectiveTTL := c.refreshTTL
 	if cacheTTL > 0 {
-		if cacheTTL < c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP wants shorter TTL - respect key rotation signals
-		} else if cacheTTL > c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP allows longer caching - reduce fetch frequency
-		}
+		effectiveTTL = cacheTTL
 	}
 
 	// Update cache - must hold cacheMu to synchronize with readers in fast path
