@@ -67,12 +67,13 @@ type CachingProviderOption func(*cachingProviderConfig) error
 
 // cachingProviderConfig holds internal configuration for creating a CachingProvider.
 type cachingProviderConfig struct {
-	issuerURL           *url.URL
-	customJWKSURI       *url.URL
-	httpClient          *http.Client
-	cacheTTL            time.Duration
-	cache               Cache // Optional: custom cache implementation
-	strictJWKSURIOrigin bool  // Require jwks_uri to share scheme+host with issuer
+	issuerURL                   *url.URL
+	customJWKSURI               *url.URL
+	httpClient                  *http.Client
+	cacheTTL                    time.Duration
+	cache                       Cache // Optional: custom cache implementation
+	strictJWKSURIOrigin         bool  // Require jwks_uri to share scheme+host with issuer
+	unknownKeyIDRefetchInterval time.Duration
 }
 
 // WithCacheTTL sets the cache refresh interval for the CachingProvider.
@@ -114,6 +115,20 @@ func WithCache(cache Cache) CachingProviderOption {
 	}
 }
 
+// WithUnknownKeyIDRefetchInterval sets how often the default cache may refetch the JWKS
+// when a token's kid is not in the cached set, so that newly added keys are picked up
+// before the cache expires. Defaults to 5 minutes. Zero disables the refetch.
+// It has no effect when a custom cache is set with WithCache.
+func WithUnknownKeyIDRefetchInterval(interval time.Duration) CachingProviderOption {
+	return func(c *cachingProviderConfig) error {
+		if interval < 0 {
+			return errors.New("unknown key ID refetch interval cannot be negative")
+		}
+		c.unknownKeyIDRefetchInterval = interval
+		return nil
+	}
+}
+
 // WithStrictJWKSURIOrigin enables strict validation that the jwks_uri returned
 // by OIDC discovery shares the same scheme and host as the issuer URL.
 //
@@ -143,12 +158,13 @@ type MultiIssuerProviderOption func(*multiIssuerConfig) error
 
 // multiIssuerConfig holds internal configuration for creating a MultiIssuerProvider.
 type multiIssuerConfig struct {
-	cacheTTL            time.Duration
-	httpClient          *http.Client
-	cache               Cache // Optional: custom cache implementation
-	maxProviders        int   // Maximum number of cached providers (default: 100)
-	issuerKeyConfigs    map[string]*IssuerKeyConfig
-	strictJWKSURIOrigin bool // Require jwks_uri to share scheme+host with issuer
+	cacheTTL                    time.Duration
+	httpClient                  *http.Client
+	cache                       Cache // Optional: custom cache implementation
+	maxProviders                int   // Maximum number of cached providers (default: 100)
+	issuerKeyConfigs            map[string]*IssuerKeyConfig
+	strictJWKSURIOrigin         bool // Require jwks_uri to share scheme+host with issuer
+	unknownKeyIDRefetchInterval time.Duration
 }
 
 // WithMultiIssuerCacheTTL sets the cache refresh interval for all per-issuer providers.
@@ -166,6 +182,18 @@ func WithMultiIssuerCacheTTL(ttl time.Duration) MultiIssuerProviderOption {
 			ttl = 15 * time.Minute // Zero means use default
 		}
 		c.cacheTTL = ttl
+		return nil
+	}
+}
+
+// WithMultiIssuerUnknownKeyIDRefetchInterval sets WithUnknownKeyIDRefetchInterval for all
+// per-issuer providers. Each issuer is rate limited independently.
+func WithMultiIssuerUnknownKeyIDRefetchInterval(interval time.Duration) MultiIssuerProviderOption {
+	return func(c *multiIssuerConfig) error {
+		if interval < 0 {
+			return errors.New("unknown key ID refetch interval cannot be negative")
+		}
+		c.unknownKeyIDRefetchInterval = interval
 		return nil
 	}
 }
