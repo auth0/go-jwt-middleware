@@ -169,6 +169,31 @@ Allow time-based claims to be off by a certain duration:
 This is useful when server clocks are slightly out of sync.
 Default: 0 (no clock skew allowed)
 
+# Token Type Validation
+
+By default the typ header of a token is not inspected. To enforce the JWT
+access token profile of RFC 9068, where access tokens carry typ "at+jwt",
+opt in with WithAllowedTypes:
+
+	v, err := validator.New(
+	    validator.WithKeyFunc(keyFunc),
+	    validator.WithAlgorithm(validator.RS256),
+	    validator.WithIssuer("https://issuer.example.com/"),
+	    validator.WithAudience("my-api"),
+	    validator.WithAllowedTypes([]string{"at+jwt"}),
+	)
+
+Tokens whose typ header is missing, empty, or not in the allowed list are
+rejected with an invalid_token validation error. The check runs right after
+the algorithm check, before the issuer is resolved or any key is fetched.
+Matching is case-insensitive and an "application/" prefix is ignored, so
+"at+jwt" and "application/at+jwt" are equivalent. Whitespace and media type
+parameters are not stripped.
+
+Auth0's default access tokens use typ "JWT", so this option requires an API
+that uses the RFC 9068 Access Token Profile. One policy applies to all issuers,
+and DPoP proof validation is not affected.
+
 # Using HMAC Algorithms
 
 For symmetric key algorithms (HS256, HS384, HS512):
@@ -291,6 +316,7 @@ error. The limit is configurable via WithMaxActorChainDepth.
 	    // - Token not yet valid
 	    // - Invalid issuer
 	    // - Invalid audience
+	    // - Token typ header not allowed (only when WithAllowedTypes is set)
 	    // - Custom claims validation failed
 	}
 

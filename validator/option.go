@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -214,6 +215,55 @@ func WithAudiences(audiences []string) Option {
 			}
 		}
 		v.expectedAudiences = audiences
+		return nil
+	}
+}
+
+// WithAllowedTypes sets the JOSE "typ" header values that tokens may carry.
+// This is optional and disabled by default.
+//
+// When set, ValidateToken rejects any token whose protected typ header is
+// missing, empty, or not in the allowed list. The check runs right after the
+// algorithm check and before the issuer is resolved or any key is fetched.
+// When not set, the typ header is not inspected at all.
+//
+// Matching is case-insensitive, and an "application/" prefix is ignored on
+// both sides (RFC 7515 Section 4.1.9). The values "at+jwt", "AT+JWT",
+// "application/at+jwt" and "Application/AT+JWT" are all equivalent. Whitespace
+// and media type parameters (for example ";x=1") are not stripped, so a token
+// typ that carries them will not match.
+//
+// Use this to enforce the JWT access token profile of RFC 9068, where access
+// tokens carry typ "at+jwt":
+//
+//	validator.WithAllowedTypes([]string{"at+jwt"})
+//
+// Things to know before enabling it:
+//   - Auth0's default access tokens use typ "JWT". Enabling this option only
+//     works for APIs that use the RFC 9068 Access Token Profile, which issues
+//     tokens with typ "at+jwt". Otherwise every token will be rejected.
+//   - One policy applies to every issuer this validator accepts. It cannot be
+//     set per issuer.
+//   - It does not affect DPoP proof validation, which always requires its own
+//     typ of "dpop+jwt".
+func WithAllowedTypes(types []string) Option {
+	return func(v *Validator) error {
+		if len(types) == 0 {
+			return errors.New("allowed types cannot be empty")
+		}
+		normalized := make([]string, 0, len(types))
+		for i, typ := range types {
+			if typ == "" {
+				return fmt.Errorf("allowed type at index %d cannot be empty", i)
+			}
+			if strings.ToLower(typ) == mediaTypePrefix {
+				return fmt.Errorf("allowed type at index %d has no subtype", i)
+			}
+			normalized = append(normalized, normalizeType(typ))
+		}
+		// Store a normalized copy so later changes to the caller's slice
+		// cannot affect the validator.
+		v.allowedTypes = normalized
 		return nil
 	}
 }
