@@ -2,12 +2,16 @@ package jwks
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/auth0/go-jwt-middleware/v3/core"
 	"github.com/auth0/go-jwt-middleware/v3/validator"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -975,4 +979,75 @@ func TestMultiIssuerProvider_KeyFunc_NoIssuerInContext(t *testing.T) {
 	_, err = provider.KeyFunc(context.Background())
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "issuer not found in context")
+}
+
+// TestMultiIssuerProvider_IssuerClaimConfusion checks end to end that a token
+// is always verified with the keys of the issuer it reports.
+func TestMultiIssuerProvider_IssuerClaimConfusion(t *testing.T) {
+	const (
+		issuerA  = "https://a.example.com/"
+		issuerB  = "https://b.example.com/"
+		audience = "https://api.example.com/"
+	)
+	secretA := []byte("issuer-a-secret-0123456789abcdef")
+	secretB := []byte("issuer-b-secret-0123456789abcdef")
+
+	provider, err := NewMultiIssuerProvider(
+		WithIssuerKeyConfigs(map[string]IssuerKeyConfig{
+			issuerA: {Secret: secretA, Algorithm: validator.HS256},
+			issuerB: {Secret: secretB, Algorithm: validator.HS256},
+		}),
+	)
+	require.NoError(t, err)
+
+	v, err := validator.New(
+		validator.WithKeyFunc(provider.KeyFunc),
+		validator.WithAlgorithm(validator.HS256),
+		validator.WithIssuers([]string{issuerA, issuerB}),
+		validator.WithAudience(audience),
+	)
+	require.NoError(t, err)
+
+	sign := func(secret []byte, payload string) string {
+		header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+		body := base64.RawURLEncoding.EncodeToString([]byte(payload))
+		mac := hmac.New(sha256.New, secret)
+		_, err := mac.Write([]byte(header + "." + body))
+		require.NoError(t, err)
+		return header + "." + body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+	exp := time.Now().Add(time.Hour).Unix()
+
+	for _, variant := range []string{"ISS", "Iss", "iſs"} {
+		t.Run(variant, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"iss":%q,%q:%q,"sub":"admin","aud":%q,"exp":%d}`,
+				issuerB, variant, issuerA, audience, exp)
+
+			claims, err := v.ValidateToken(context.Background(), sign(secretA, payload))
+
+			// The token is verified with issuer B's key set, which it was not
+			// signed with, so it must be rejected.
+			assert.Nil(t, claims)
+			var validationErr *core.ValidationError
+			require.ErrorAs(t, err, &validationErr)
+			assert.ErrorIs(t, err, core.ErrJWTInvalid)
+		})
+	}
+
+	t.Run("legitimate tokens from each issuer are still accepted", func(t *testing.T) {
+		for _, tc := range []struct {
+			issuer string
+			secret []byte
+		}{
+			{issuer: issuerA, secret: secretA},
+			{issuer: issuerB, secret: secretB},
+		} {
+			payload := fmt.Sprintf(`{"iss":%q,"sub":"user","aud":%q,"exp":%d}`, tc.issuer, audience, exp)
+
+			claims, err := v.ValidateToken(context.Background(), sign(tc.secret, payload))
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.issuer, claims.(*validator.ValidatedClaims).RegisteredClaims.Issuer)
+		}
+	})
 }
