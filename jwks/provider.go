@@ -199,7 +199,7 @@ func withoutUnsupportedKeyTypes(body []byte) ([]byte, bool) {
 }
 
 // keysMember returns the entries of the "keys" member of a JWKS. It reports false when the JWKS is
-// not a JSON object, when "keys" is not a list, or when "keys" is not present exactly once.
+// not a complete JSON object, when "keys" is not a list, or when "keys" is not present exactly once.
 func keysMember(body []byte) ([]json.RawMessage, bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
@@ -225,10 +225,19 @@ func keysMember(body []byte) ([]json.RawMessage, bool) {
 			continue
 		}
 
-		var skipped json.RawMessage
+		// Decoded the way jwx decodes the other members, so that a value jwx rejects, such as a
+		// number that does not fit a float64, is not skipped over here.
+		var skipped any
 		if err := dec.Decode(&skipped); err != nil {
 			return nil, false
 		}
+	}
+
+	// The loop ends at the closing brace, but also at the end of the input. A document that is cut
+	// off must not be filtered into one that parses, so require the brace. Data after it is not
+	// looked at, as jwx does not either.
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
 	}
 
 	return entries, found

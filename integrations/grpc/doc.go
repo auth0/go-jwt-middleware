@@ -58,6 +58,9 @@
 // # Multiple Custom Domains (MCD)
 //
 // The gRPC interceptor works with multi-issuer setups out of the box.
+// If your issuers are Auth0 domains, they must all be custom domains of the
+// same Auth0 tenant. Connecting multiple Auth0 tenants to a single API is not
+// supported.
 // Configure the validator with multiple issuers and use MultiIssuerProvider
 // for automatic JWKS routing:
 //
@@ -70,8 +73,8 @@
 //	    validator.WithKeyFunc(provider.KeyFunc),
 //	    validator.WithAlgorithm(validator.RS256),
 //	    validator.WithIssuers([]string{
-//	        "https://tenant-a.us.auth0.com/",
-//	        "https://tenant-a.eu.auth0.com/",
+//	        "https://auth.brand-a.example.com/",
+//	        "https://auth.brand-a.example.org/",
 //	    }),
 //	    validator.WithAudience("my-grpc-api"),
 //	)
@@ -80,7 +83,7 @@
 //	    jwtgrpc.WithValidator(jwtValidator),
 //	)
 //
-// For dynamic issuer resolution (e.g., database-backed or per-tenant),
+// For dynamic issuer resolution (e.g., database-backed or per-brand),
 // use WithIssuersResolver instead of WithIssuers.
 //
 // # Advanced Configuration

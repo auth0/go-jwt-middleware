@@ -1469,3 +1469,128 @@ func createDPoPProofWithAccessTokenAndTime(key jwk.Key, httpMethod, httpURL, acc
 
 	return string(signed), nil
 }
+
+// RFC 9449 Section 4.3: the htu claim is compared to the request URI without its query and fragment.
+func TestHTTPDPoPExample_DPoPHTUIgnoresQueryAndFragment(t *testing.T) {
+	handler := setupHandler()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	key, err := jwk.Import(privateKey)
+	require.NoError(t, err)
+	jkt, err := key.Thumbprint(crypto.SHA256)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		htu        string
+		requestURL string
+	}{
+		{"request has query", server.URL + "/", server.URL + "/?query=true"},
+		{"proof has query", server.URL + "/?query=true", server.URL + "/"},
+		{"proof has fragment", server.URL + "/#section", server.URL + "/?query=true"},
+		{"htu without trailing slash", server.URL, server.URL + "/?query=true"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			accessToken, err := createDPoPBoundToken(jkt, "user456", "Jane Smith", "janesmith")
+			require.NoError(t, err)
+
+			dpopProof, err := createDPoPProofWithAccessToken(key, "GET", tt.htu, accessToken)
+			require.NoError(t, err)
+
+			req, err := http.NewRequest(http.MethodGet, tt.requestURL, nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "DPoP "+accessToken)
+			req.Header.Set("DPoP", dpopProof)
+
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+		})
+	}
+}
+
+func TestHTTPDPoPExample_DPoPHTUDifferentPathWithQueryRejected(t *testing.T) {
+	handler := setupHandler()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	key, err := jwk.Import(privateKey)
+	require.NoError(t, err)
+	jkt, err := key.Thumbprint(crypto.SHA256)
+	require.NoError(t, err)
+
+	accessToken, err := createDPoPBoundToken(jkt, "user456", "Jane Smith", "janesmith")
+	require.NoError(t, err)
+
+	dpopProof, err := createDPoPProofWithAccessToken(key, "GET", server.URL+"/other", accessToken)
+	require.NoError(t, err)
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/?query=true", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "DPoP "+accessToken)
+	req.Header.Set("DPoP", dpopProof)
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
+// A proof issued for /low/high must not be accepted for /low%2Fhigh. They are different
+// resources: %2F is a reserved delimiter that stays distinct from a literal slash (RFC 3986 Section 6.2.2.2).
+func TestHTTPDPoPExample_DPoPHTUEncodedSlashIsDistinctFromSlash(t *testing.T) {
+	handler := setupHandler()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	key, err := jwk.Import(privateKey)
+	require.NoError(t, err)
+	jkt, err := key.Thumbprint(crypto.SHA256)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		htu        string
+		requestURL string
+		wantStatus int
+	}{
+		{"proof for slash replayed on encoded slash", server.URL + "/low/high", server.URL + "/low%2Fhigh", http.StatusBadRequest},
+		{"proof for encoded slash replayed on slash", server.URL + "/low%2Fhigh", server.URL + "/low/high", http.StatusBadRequest},
+		{"encoded slash matches itself", server.URL + "/low%2Fhigh", server.URL + "/low%2Fhigh", http.StatusOK},
+		{"encoded slash escape case is ignored", server.URL + "/low%2fhigh", server.URL + "/low%2Fhigh", http.StatusOK},
+		{"slash matches itself", server.URL + "/low/high", server.URL + "/low/high", http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			accessToken, err := createDPoPBoundToken(jkt, "user456", "Jane Smith", "janesmith")
+			require.NoError(t, err)
+
+			dpopProof, err := createDPoPProofWithAccessToken(key, "GET", tt.htu, accessToken)
+			require.NoError(t, err)
+
+			req, err := http.NewRequest(http.MethodGet, tt.requestURL, nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "DPoP "+accessToken)
+			req.Header.Set("DPoP", dpopProof)
+
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, tt.wantStatus, resp.StatusCode)
+		})
+	}
+}

@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -164,7 +167,8 @@ type DPoPContext struct {
 //   - authScheme: The authorization scheme from the request (Bearer, DPoP, or Unknown)
 //   - dpopProof: DPoP proof JWT string (empty for Bearer tokens)
 //   - httpMethod: HTTP method for HTM validation (empty for Bearer tokens)
-//   - requestURL: Full request URL for HTU validation (empty for Bearer tokens)
+//   - requestURL: Full request URL for HTU validation (empty for Bearer tokens).
+//     Both this value and the proof's htu are normalized before comparison (see normalizeHTU).
 //
 // Returns:
 //   - claims: Validated token claims (TokenClaims interface)
@@ -509,6 +513,93 @@ func (c *Core) validateATH(proofATH, accessToken string) error {
 	return nil
 }
 
+// htuMatches reports whether the htu claim of a DPoP proof identifies the same
+// resource as the request URL, using the comparison rules of RFC 9449 Section 4.3.
+func htuMatches(htu, requestURL string) bool {
+	normalizedHTU, ok := normalizeHTU(htu)
+	if !ok {
+		return false
+	}
+	normalizedRequestURL, ok := normalizeHTU(requestURL)
+	if !ok {
+		return false
+	}
+	return normalizedHTU == normalizedRequestURL
+}
+
+// normalizeHTU reduces a URL to the form used for htu comparison, or reports
+// false when the URL cannot be used for comparison (unparseable, relative, or
+// carrying userinfo).
+//
+// RFC 9449 Section 4.3 compares the htu claim to the request URI "without
+// query and fragment parts", using the syntax-based normalization of RFC 3986
+// Sections 6.2.2 and 6.2.3. The result is scheme://host[:port]/path where:
+//   - the query and fragment are removed
+//   - the scheme and host are lowercased
+//   - the default port for http (80) and https (443) is removed
+//   - an empty path becomes "/"
+//   - percent-escapes in the path are upper-cased, and escapes of unreserved
+//     characters are decoded. Other escapes (such as %2F) stay encoded so they
+//     are not confused with their literal counterparts.
+func normalizeHTU(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" || u.User != nil {
+		return "", false
+	}
+
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		// Only a bracketed IPv6 literal may contain a colon.
+		if !strings.HasPrefix(u.Host, "[") {
+			return "", false
+		}
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" && !isDefaultPort(scheme, port) {
+		host += ":" + port
+	}
+
+	path := normalizePercentEncoding(u.EscapedPath())
+	if path == "" {
+		path = "/"
+	}
+
+	return scheme + "://" + host + path, true
+}
+
+func isDefaultPort(scheme, port string) bool {
+	return (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
+}
+
+// normalizePercentEncoding upper-cases the hex digits of every percent-escape and
+// decodes escapes that represent RFC 3986 unreserved characters.
+func normalizePercentEncoding(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if decoded, err := hex.DecodeString(s[i+1 : i+3]); err == nil {
+				if isUnreserved(decoded[0]) {
+					b.WriteByte(decoded[0])
+				} else {
+					b.WriteByte('%')
+					b.WriteString(strings.ToUpper(s[i+1 : i+3]))
+				}
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isUnreserved(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '-' || c == '.' || c == '_' || c == '~'
+}
+
 // validateHTMAndHTU validates the HTM (HTTP method) and HTU (HTTP URI) claims.
 func (c *Core) validateHTMAndHTU(proofClaims DPoPProofClaims, httpMethod, requestURL string) error {
 	if proofClaims.GetHTM() != httpMethod {
@@ -520,7 +611,7 @@ func (c *Core) validateHTMAndHTU(proofClaims DPoPProofClaims, httpMethod, reques
 		)
 	}
 
-	if proofClaims.GetHTU() != requestURL {
+	if !htuMatches(proofClaims.GetHTU(), requestURL) {
 		c.logError("DPoP HTU mismatch", "expected", requestURL, "actual", proofClaims.GetHTU())
 		return NewValidationError(
 			ErrorCodeDPoPHTUMismatch,

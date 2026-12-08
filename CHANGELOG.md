@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.4.1](https://github.com/auth0/go-jwt-middleware/tree/v3.4.1) (2026-12-08)
+[Full Changelog](https://github.com/auth0/go-jwt-middleware/compare/v3.4.0...v3.4.1)
+
+**Fixed**
+- fix: skip keys that cannot be parsed when loading the JWKS [\#486](https://github.com/auth0/go-jwt-middleware/pull/486) ([frederikprijck](https://github.com/frederikprijck))
+- fix: do not load a truncated JWKS when leaving out keys of an unknown type [\#487](https://github.com/auth0/go-jwt-middleware/pull/487) ([frederikprijck](https://github.com/frederikprijck))
+- fix: normalize the DPoP htu claim and request URL before comparing [\#489](https://github.com/auth0/go-jwt-middleware/pull/489) ([developerkunal](https://github.com/developerkunal))
+
+**Security**
+- fix(validator): bind verified token to the issuer used for key selection [1a0ef27](https://github.com/auth0/go-jwt-middleware/commit/1a0ef272c1c7e36d8b70a78d7ff8c0f2b7a70d16) ([developerkunal](https://github.com/developerkunal))
+
 ## [v3.4.0](https://github.com/auth0/go-jwt-middleware/tree/v3.4.0) (2026-10-14)
 [Full Changelog](https://github.com/auth0/go-jwt-middleware/compare/v3.3.0...v3.4.0)
 

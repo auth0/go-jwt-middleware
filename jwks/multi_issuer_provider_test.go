@@ -2,12 +2,16 @@ package jwks
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/auth0/go-jwt-middleware/v3/core"
 	"github.com/auth0/go-jwt-middleware/v3/validator"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -477,7 +481,7 @@ func TestMultiIssuerProvider_LRUEviction(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 100, provider.maxProviders)
 
-		// Create multiple tenants - none should be evicted (well under ceiling)
+		// Create multiple brands - none should be evicted (well under ceiling)
 		servers := make([]*httptest.Server, 5)
 		for i := range servers {
 			servers[i] = createMockOIDCServer()
@@ -500,43 +504,43 @@ func TestMultiIssuerProvider_LRUEviction(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		tenant1 := createMockOIDCServer()
-		defer tenant1.Close()
+		brandA := createMockOIDCServer()
+		defer brandA.Close()
 
-		tenant2 := createMockOIDCServer()
-		defer tenant2.Close()
+		brandB := createMockOIDCServer()
+		defer brandB.Close()
 
-		tenant3 := createMockOIDCServer()
-		defer tenant3.Close()
+		brandC := createMockOIDCServer()
+		defer brandC.Close()
 
-		// Add tenant1
-		ctx1 := validator.SetIssuerInContext(context.Background(), tenant1.URL+"/")
+		// Add brandA
+		ctx1 := validator.SetIssuerInContext(context.Background(), brandA.URL+"/")
 		_, err = provider.KeyFunc(ctx1)
 		require.NoError(t, err)
 		assert.Equal(t, 1, provider.ProviderCount())
 
-		// Add tenant2
-		ctx2 := validator.SetIssuerInContext(context.Background(), tenant2.URL+"/")
+		// Add brandB
+		ctx2 := validator.SetIssuerInContext(context.Background(), brandB.URL+"/")
 		_, err = provider.KeyFunc(ctx2)
 		require.NoError(t, err)
 		assert.Equal(t, 2, provider.ProviderCount())
 
-		// Add tenant3 - should evict tenant1 (LRU)
-		ctx3 := validator.SetIssuerInContext(context.Background(), tenant3.URL+"/")
+		// Add brandC - should evict brandA (LRU)
+		ctx3 := validator.SetIssuerInContext(context.Background(), brandC.URL+"/")
 		_, err = provider.KeyFunc(ctx3)
 		require.NoError(t, err)
 		assert.Equal(t, 2, provider.ProviderCount())
 
-		// Verify tenant1 is not in cache
+		// Verify brandA is not in cache
 		provider.mu.RLock()
-		_, exists := provider.providers[tenant1.URL+"/"]
+		_, exists := provider.providers[brandA.URL+"/"]
 		provider.mu.RUnlock()
 		assert.False(t, exists)
 
-		// Verify tenant2 and tenant3 are in cache
+		// Verify brandB and brandC are in cache
 		provider.mu.RLock()
-		_, exists2 := provider.providers[tenant2.URL+"/"]
-		_, exists3 := provider.providers[tenant3.URL+"/"]
+		_, exists2 := provider.providers[brandB.URL+"/"]
+		_, exists3 := provider.providers[brandC.URL+"/"]
 		provider.mu.RUnlock()
 		assert.True(t, exists2)
 		assert.True(t, exists3)
@@ -548,38 +552,38 @@ func TestMultiIssuerProvider_LRUEviction(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		tenant1 := createMockOIDCServer()
-		defer tenant1.Close()
+		brandA := createMockOIDCServer()
+		defer brandA.Close()
 
-		tenant2 := createMockOIDCServer()
-		defer tenant2.Close()
+		brandB := createMockOIDCServer()
+		defer brandB.Close()
 
-		tenant3 := createMockOIDCServer()
-		defer tenant3.Close()
+		brandC := createMockOIDCServer()
+		defer brandC.Close()
 
-		// Add tenant1 and tenant2
-		ctx1 := validator.SetIssuerInContext(context.Background(), tenant1.URL+"/")
+		// Add brandA and brandB
+		ctx1 := validator.SetIssuerInContext(context.Background(), brandA.URL+"/")
 		_, err = provider.KeyFunc(ctx1)
 		require.NoError(t, err)
 
-		ctx2 := validator.SetIssuerInContext(context.Background(), tenant2.URL+"/")
+		ctx2 := validator.SetIssuerInContext(context.Background(), brandB.URL+"/")
 		_, err = provider.KeyFunc(ctx2)
 		require.NoError(t, err)
 
-		// Access tenant1 again (move to front)
+		// Access brandA again (move to front)
 		_, err = provider.KeyFunc(ctx1)
 		require.NoError(t, err)
 
-		// Add tenant3 - should evict tenant2 (now LRU)
-		ctx3 := validator.SetIssuerInContext(context.Background(), tenant3.URL+"/")
+		// Add brandC - should evict brandB (now LRU)
+		ctx3 := validator.SetIssuerInContext(context.Background(), brandC.URL+"/")
 		_, err = provider.KeyFunc(ctx3)
 		require.NoError(t, err)
 
-		// Verify tenant2 was evicted, not tenant1
+		// Verify brandB was evicted, not brandA
 		provider.mu.RLock()
-		_, exists1 := provider.providers[tenant1.URL+"/"]
-		_, exists2 := provider.providers[tenant2.URL+"/"]
-		_, exists3 := provider.providers[tenant3.URL+"/"]
+		_, exists1 := provider.providers[brandA.URL+"/"]
+		_, exists2 := provider.providers[brandB.URL+"/"]
+		_, exists3 := provider.providers[brandC.URL+"/"]
 		provider.mu.RUnlock()
 
 		assert.True(t, exists1)
@@ -975,4 +979,75 @@ func TestMultiIssuerProvider_KeyFunc_NoIssuerInContext(t *testing.T) {
 	_, err = provider.KeyFunc(context.Background())
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "issuer not found in context")
+}
+
+// TestMultiIssuerProvider_IssuerClaimConfusion checks end to end that a token
+// is always verified with the keys of the issuer it reports.
+func TestMultiIssuerProvider_IssuerClaimConfusion(t *testing.T) {
+	const (
+		issuerA  = "https://a.example.com/"
+		issuerB  = "https://b.example.com/"
+		audience = "https://api.example.com/"
+	)
+	secretA := []byte("issuer-a-secret-0123456789abcdef")
+	secretB := []byte("issuer-b-secret-0123456789abcdef")
+
+	provider, err := NewMultiIssuerProvider(
+		WithIssuerKeyConfigs(map[string]IssuerKeyConfig{
+			issuerA: {Secret: secretA, Algorithm: validator.HS256},
+			issuerB: {Secret: secretB, Algorithm: validator.HS256},
+		}),
+	)
+	require.NoError(t, err)
+
+	v, err := validator.New(
+		validator.WithKeyFunc(provider.KeyFunc),
+		validator.WithAlgorithm(validator.HS256),
+		validator.WithIssuers([]string{issuerA, issuerB}),
+		validator.WithAudience(audience),
+	)
+	require.NoError(t, err)
+
+	sign := func(secret []byte, payload string) string {
+		header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+		body := base64.RawURLEncoding.EncodeToString([]byte(payload))
+		mac := hmac.New(sha256.New, secret)
+		_, err := mac.Write([]byte(header + "." + body))
+		require.NoError(t, err)
+		return header + "." + body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+	exp := time.Now().Add(time.Hour).Unix()
+
+	for _, variant := range []string{"ISS", "Iss", "iſs"} {
+		t.Run(variant, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"iss":%q,%q:%q,"sub":"admin","aud":%q,"exp":%d}`,
+				issuerB, variant, issuerA, audience, exp)
+
+			claims, err := v.ValidateToken(context.Background(), sign(secretA, payload))
+
+			// The token is verified with issuer B's key set, which it was not
+			// signed with, so it must be rejected.
+			assert.Nil(t, claims)
+			var validationErr *core.ValidationError
+			require.ErrorAs(t, err, &validationErr)
+			assert.ErrorIs(t, err, core.ErrJWTInvalid)
+		})
+	}
+
+	t.Run("legitimate tokens from each issuer are still accepted", func(t *testing.T) {
+		for _, tc := range []struct {
+			issuer string
+			secret []byte
+		}{
+			{issuer: issuerA, secret: secretA},
+			{issuer: issuerB, secret: secretB},
+		} {
+			payload := fmt.Sprintf(`{"iss":%q,"sub":"user","aud":%q,"exp":%d}`, tc.issuer, audience, exp)
+
+			claims, err := v.ValidateToken(context.Background(), sign(tc.secret, payload))
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.issuer, claims.(*validator.ValidatedClaims).RegisteredClaims.Issuer)
+		}
+	})
 }

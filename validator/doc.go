@@ -143,13 +143,13 @@ Support tokens from multiple issuers or for multiple audiences:
 	    }),
 	)
 
-	// Dynamic issuer resolution (multi-tenant)
+	// Dynamic issuer resolution (custom domains of one Auth0 tenant)
 	v, err := validator.New(
 	    validator.WithKeyFunc(keyFunc),
 	    validator.WithAlgorithm(validator.RS256),
 	    validator.WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-	        tenant := ctx.Value("tenant").(string)
-	        return db.GetIssuersForTenant(ctx, tenant)
+	        brand := ctx.Value("brand").(string)
+	        return db.GetIssuersForBrand(ctx, brand)
 	    }),
 	    validator.WithAudience("my-api"),
 	)
