@@ -604,6 +604,8 @@ middleware, err := jwtmiddleware.New(
 )
 ```
 
+The proof's `htu` claim is compared to the request URL without its query and fragment (RFC 9449 Section 4.3). The scheme and host are compared case-insensitively, default ports are ignored, and percent-encoding differences that do not change the meaning of the path are ignored.
+
 See the [DPoP examples](./examples/http-dpop-example) for complete working code.
 
 ### On-Behalf-Of / Token Exchange (RFC 8693)

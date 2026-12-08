@@ -228,13 +228,10 @@ func (v *Validator) ValidateToken(ctx context.Context, tokenString string) (any,
 	}
 
 	// Step 1b: Extract issuer from unverified payload.
-	var unverifiedClaims struct {
-		Issuer string `json:"iss"`
-	}
-	if err := json.Unmarshal(msg.Payload(), &unverifiedClaims); err != nil {
+	issuer, err := unverifiedIssuer(msg.Payload())
+	if err != nil {
 		return nil, core.NewValidationError(core.ErrorCodeTokenMalformed, "failed to parse token claims", err)
 	}
-	issuer := unverifiedClaims.Issuer
 	if issuer == "" {
 		return nil, core.NewValidationError(core.ErrorCodeInvalidIssuer, "token has no issuer claim", nil)
 	}
@@ -260,8 +257,10 @@ func (v *Validator) ValidateToken(ctx context.Context, tokenString string) (any,
 		return nil, err
 	}
 
-	// Step 6: Extract and validate remaining claims (optimized: single pass through token)
-	validatedClaims, err := v.extractAndValidateClaims(ctx, token, tokenString)
+	// Step 6: Extract and validate remaining claims (optimized: single pass through token).
+	// The issuer that was validated and used for key selection is passed in so the
+	// verified token is bound to it.
+	validatedClaims, err := v.extractAndValidateClaims(ctx, token, tokenString, issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -337,12 +336,45 @@ func (v *Validator) parseToken(_ context.Context, tokenString string, key any) (
 	return token, nil
 }
 
+// unverifiedIssuer reads the "iss" claim from an unverified JWT payload.
+//
+// The payload is decoded into a map so that only the exact "iss" member is read,
+// matching how the JWT library reads the claim. A struct tag is not used because
+// encoding/json matches struct tags case-insensitively.
+//
+// It returns an empty string when the claim is absent or null.
+func unverifiedIssuer(payload []byte) (string, error) {
+	var claims map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", err
+	}
+
+	raw, ok := claims["iss"]
+	if !ok {
+		return "", nil
+	}
+
+	var issuer string
+	if err := json.Unmarshal(raw, &issuer); err != nil {
+		return "", err
+	}
+	return issuer, nil
+}
+
 // extractAndValidateClaims extracts claims from the token and validates them.
 // Optimized to minimize method calls and allocations.
-// Note: Issuer is validated earlier in ValidateToken (before JWKS fetch) for security.
-func (v *Validator) extractAndValidateClaims(ctx context.Context, token jwt.Token, tokenString string) (*ValidatedClaims, error) {
+//
+// selectedIssuer is the issuer that ValidateToken validated (before the JWKS
+// fetch, for security) and used to select the verification keys. The verified
+// token must carry exactly that issuer, so the issuer reported in
+// RegisteredClaims is always the one whose keys verified the token.
+func (v *Validator) extractAndValidateClaims(ctx context.Context, token jwt.Token, tokenString, selectedIssuer string) (*ValidatedClaims, error) {
 	// Extract registered claims in a single pass
 	issuer, _ := token.Issuer()
+	if issuer != selectedIssuer {
+		return nil, core.NewValidationError(core.ErrorCodeInvalidIssuer, "issuer validation failed",
+			errors.New("verified token issuer does not match the issuer used for key selection"))
+	}
 	subject, _ := token.Subject()
 	audience, _ := token.Audience()
 	jwtID, _ := token.JwtID()

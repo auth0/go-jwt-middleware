@@ -15,11 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/auth0/go-jwt-middleware/v3/core"
 	"github.com/auth0/go-jwt-middleware/v3/internal/oidc"
+	"github.com/auth0/go-jwt-middleware/v3/validator"
 )
 
 func Test_JWKSProvider(t *testing.T) {
@@ -1502,4 +1506,362 @@ func TestFetchWithCacheControlErrorCases(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to parse JWKS")
 	})
+}
+
+// newJWKSServer serves OIDC discovery for an issuer, and the given handler as its JWKS. The
+// setupTestServer helper takes a jwk.Set, which cannot hold keys of a type jwx does not support.
+func newJWKSServer(t *testing.T, jwksHandler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(oidc.WellKnownEndpoints{
+				Issuer:  server.URL,
+				JWKSURI: server.URL + "/.well-known/jwks.json",
+			})
+		case "/.well-known/jwks.json":
+			jwksHandler(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+// serveJWKS returns a handler that serves the given JWKS document.
+func serveJWKS(jwksJSON string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(jwksJSON))
+	}
+}
+
+// keyFuncsFor returns the key function of every provider that loads a JWKS.
+func keyFuncsFor(t *testing.T, issuerURL *url.URL) map[string]func(context.Context) (any, error) {
+	t.Helper()
+
+	provider, err := NewProvider(WithIssuerURL(issuerURL))
+	require.NoError(t, err)
+	cachingProvider, err := NewCachingProvider(WithIssuerURL(issuerURL))
+	require.NoError(t, err)
+
+	return map[string]func(context.Context) (any, error){
+		"Provider":        provider.KeyFunc,
+		"CachingProvider": cachingProvider.KeyFunc,
+	}
+}
+
+func newTestValidator(t *testing.T, issuer string, keyFunc func(context.Context) (any, error)) *validator.Validator {
+	t.Helper()
+
+	v, err := validator.New(
+		validator.WithKeyFunc(keyFunc),
+		validator.WithAlgorithm(validator.RS256),
+		validator.WithIssuer(issuer),
+		validator.WithAudience("test-audience"),
+	)
+	require.NoError(t, err)
+
+	return v
+}
+
+func signTestToken(t *testing.T, issuer string, signingKey jwk.Key) string {
+	t.Helper()
+
+	token, err := jwt.NewBuilder().
+		Issuer(issuer).
+		Audience([]string{"test-audience"}).
+		Subject("test-subject").
+		Expiration(time.Now().Add(time.Hour)).
+		Build()
+	require.NoError(t, err)
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), signingKey))
+	require.NoError(t, err)
+
+	return string(signed)
+}
+
+func newTestSigningKey(t *testing.T, keyID string) jwk.Key {
+	t.Helper()
+
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	signingKey, err := jwk.Import(privateKey)
+	require.NoError(t, err)
+	require.NoError(t, signingKey.Set(jwk.KeyIDKey, keyID))
+
+	return signingKey
+}
+
+// TestProviders_IgnoreKeysThatCannotBeParsed verifies that a JWKS which also contains a key
+// of a type the library does not understand does not prevent the other keys from being used.
+func TestProviders_IgnoreKeysThatCannotBeParsed(t *testing.T) {
+	signingKey := newTestSigningKey(t, "signing-key")
+	publicKey, err := jwk.PublicKeyOf(signingKey)
+	require.NoError(t, err)
+	publicKeyJSON, err := json.Marshal(publicKey)
+	require.NoError(t, err)
+
+	// The key with the unknown type is listed first, before the key that is used to sign.
+	jwksJSON := fmt.Sprintf(`{"keys":[{"kty":"XYZ","use":"sig","kid":"unknown-key"},%s]}`, publicKeyJSON)
+	server := newJWKSServer(t, serveJWKS(jwksJSON))
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	signedToken := signTestToken(t, server.URL, signingKey)
+
+	for name, keyFunc := range keyFuncsFor(t, issuerURL) {
+		t.Run(name+" returns the keys it can parse", func(t *testing.T) {
+			keys, err := keyFunc(context.Background())
+			require.NoError(t, err)
+
+			set, ok := keys.(jwk.Set)
+			require.True(t, ok, "expected jwk.Set type")
+			assert.Equal(t, 1, set.Len())
+			_, found := set.LookupKeyID("signing-key")
+			assert.True(t, found, "the signing key should be in the set")
+			_, found = set.LookupKeyID("unknown-key")
+			assert.False(t, found, "the key with the unknown type should not be in the set")
+		})
+
+		t.Run(name+" validates a token signed with a key that is next to a key it cannot parse", func(t *testing.T) {
+			v := newTestValidator(t, server.URL, keyFunc)
+
+			_, err := v.ValidateToken(context.Background(), signedToken)
+			require.NoError(t, err)
+		})
+	}
+}
+
+// TestProviders_AllKeysCannotBeParsed verifies that, when none of the keys can be parsed, the
+// JWKS fails to load with the error that was returned before keys were skipped.
+func TestProviders_AllKeysCannotBeParsed(t *testing.T) {
+	signingKey := newTestSigningKey(t, "signing-key")
+	server := newJWKSServer(t, serveJWKS(`{"keys":[{"kty":"XYZ","use":"sig","kid":"signing-key"}]}`))
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	signedToken := signTestToken(t, server.URL, signingKey)
+
+	for name, keyFunc := range keyFuncsFor(t, issuerURL) {
+		t.Run(name+" returns the parse error", func(t *testing.T) {
+			_, err := keyFunc(context.Background())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid key type from JSON (XYZ)")
+		})
+
+		t.Run(name+" fails validation with a JWKS fetch error", func(t *testing.T) {
+			v := newTestValidator(t, server.URL, keyFunc)
+
+			_, err := v.ValidateToken(context.Background(), signedToken)
+			require.Error(t, err)
+
+			var validationErr *core.ValidationError
+			require.ErrorAs(t, err, &validationErr)
+			assert.Equal(t, core.ErrorCodeJWKSFetchFailed, validationErr.Code)
+		})
+	}
+}
+
+// TestProviders_StillFailOnKeysOfASupportedTypeThatAreMalformed verifies that only keys of a type
+// the library does not understand are left out: a malformed key of a supported type, or an entry
+// that is not a key, still makes the JWKS fail to load, as it did before.
+func TestProviders_StillFailOnKeysOfASupportedTypeThatAreMalformed(t *testing.T) {
+	signingKey := newTestSigningKey(t, "signing-key")
+	publicKey, err := jwk.PublicKeyOf(signingKey)
+	require.NoError(t, err)
+	publicKeyJSON, err := json.Marshal(publicKey)
+	require.NoError(t, err)
+
+	tests := map[string]string{
+		"an RSA key without an exponent": `{"kty":"RSA","kid":"signing-key","n":"AQAB"}`,
+		"a key without a type":           `{"kid":"no-type"}`,
+		"an entry that is not a key":     `"not a key"`,
+		"a null entry":                   `null`,
+	}
+
+	for name, entry := range tests {
+		// A key of an unknown type is present as well, so that the keys that can be left out are tried.
+		jwksJSON := fmt.Sprintf(`{"keys":[{"kty":"XYZ","kid":"unknown-key"},%s,%s]}`, entry, publicKeyJSON)
+		server := newJWKSServer(t, serveJWKS(jwksJSON))
+		issuerURL, err := url.Parse(server.URL)
+		require.NoError(t, err)
+
+		for providerName, keyFunc := range keyFuncsFor(t, issuerURL) {
+			t.Run(providerName+" fails with "+name, func(t *testing.T) {
+				_, err := keyFunc(context.Background())
+				require.Error(t, err)
+			})
+		}
+	}
+}
+
+// TestParseJWKS_NothingToLeaveOut verifies that a JWKS that does not parse, and from which there
+// is no key of an unsupported type to leave out (or that cannot be filtered safely, or that fails
+// for another reason once the keys are left out), returns the original parse error. That error's
+// key index then points into the JWKS as it was received.
+func TestParseJWKS_NothingToLeaveOut(t *testing.T) {
+	tests := map[string]string{
+		"a document that is not JSON":                      `not json`,
+		"a document that is not an object":                 `[]`,
+		"a document without a keys member":                 `{"kid":"a"}`,
+		"a keys member that is not a list":                 `{"keys":"a"}`,
+		"only keys of a supported type":                    `{"keys":[{"kty":"RSA","kid":"a"}]}`,
+		"a key set with a malformed RSA key":               `{"keys":[{"kty":"RSA","kid":"a","n":"AQAB"}]}`,
+		"a kty that is not a string":                       `{"keys":[{"kty":7,"kid":"a"}]}`,
+		"only an empty kty":                                `{"keys":[{"kty":"","kid":"a"}]}`,
+		"an empty kty next to an unknown":                  `{"keys":[{"kty":"","kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"a null kty next to an unknown":                    `{"keys":[{"kty":null,"kid":"a"},{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"keys present twice":                               `{"keys":[{"kty":"RSA","n":"AQAB"}],"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"keys present twice, malformed last":               `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"keys":[{"kty":"RSA","n":"AQAB"}]}`,
+		"a document cut off after keys":                    `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]`,
+		"a document cut off after another member":          `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"x":1`,
+		"a document cut off before keys":                   `{"x":1,"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]`,
+		"a document cut off after keys and trailing space": "{\"keys\":[{\"kty\":\"XYZ\"},{\"kty\":\"oct\",\"k\":\"AQAB\"}] \n",
+		"a stray bracket after keys":                       `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]]`,
+		"a number that is out of range before keys":        `{"x":1e400,"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"a number that is out of range after keys":         `{"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}],"x":1e400}`,
+		"a number that is out of range in a member":        `{"x":{"y":[-1e999]},"keys":[{"kty":"XYZ"},{"kty":"oct","k":"AQAB"}]}`,
+		"a key that is malformed, after an unknown type":   `{"keys":[{"kty":"XYZ"},{"kty":"RSA","n":"AQAB"},{"kty":"oct","k":"AQAB"}]}`,
+	}
+
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, wantErr := jwk.Parse([]byte(body))
+			require.Error(t, wantErr)
+
+			_, err := parseJWKS([]byte(body), func(b []byte) (jwk.Set, error) { return jwk.Parse(b) })
+			require.Error(t, err)
+			assert.Equal(t, wantErr.Error(), err.Error())
+		})
+	}
+}
+
+// TestFetchJWKS_Errors verifies the errors returned when the JWKS cannot be fetched. They are the
+// ones jwk.Fetch returns.
+func TestFetchJWKS_Errors(t *testing.T) {
+	t.Run("the request cannot be created", func(t *testing.T) {
+		_, err := fetchJWKS(context.Background(), http.DefaultClient, "http://example.com/\x7f")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "jwk.Fetch: failed to create new request")
+	})
+
+	t.Run("the request fails", func(t *testing.T) {
+		server := httptest.NewServer(http.NotFoundHandler())
+		jwksURL := server.URL
+		server.Close()
+
+		_, err := fetchJWKS(context.Background(), http.DefaultClient, jwksURL)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "jwk.Fetch: request failed")
+	})
+
+	t.Run("the body cannot be read", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(truncatedBody))
+		t.Cleanup(server.Close)
+
+		_, err := fetchJWKS(context.Background(), http.DefaultClient, server.URL)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "jwk.Fetch: failed to read response body")
+	})
+}
+
+// TestCachingProvider_JWKSBodyCannotBeRead verifies that a body that cannot be read fails the load.
+func TestCachingProvider_JWKSBodyCannotBeRead(t *testing.T) {
+	server := newJWKSServer(t, truncatedBody)
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	provider, err := NewCachingProvider(WithIssuerURL(issuerURL))
+	require.NoError(t, err)
+
+	_, err = provider.KeyFunc(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to parse JWKS")
+}
+
+// truncatedBody announces a longer body than it sends, so that reading the body fails.
+func truncatedBody(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Length", "100")
+	_, _ = w.Write([]byte(`{"keys"`))
+}
+
+// TestProviders_EmptyJWKS verifies that a JWKS without any keys still loads as an empty set.
+func TestProviders_EmptyJWKS(t *testing.T) {
+	server := newJWKSServer(t, serveJWKS(`{"keys":[]}`))
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	for name, keyFunc := range keyFuncsFor(t, issuerURL) {
+		t.Run(name, func(t *testing.T) {
+			keys, err := keyFunc(context.Background())
+			require.NoError(t, err)
+
+			set, ok := keys.(jwk.Set)
+			require.True(t, ok, "expected jwk.Set type")
+			assert.Equal(t, 0, set.Len())
+		})
+	}
+}
+
+// TestProvider_FetchErrorMessagesAreUnchanged verifies that the errors returned when the JWKS
+// cannot be fetched are the ones returned by jwk.Fetch, which the provider used to call.
+func TestProvider_FetchErrorMessagesAreUnchanged(t *testing.T) {
+	server := newJWKSServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	provider, err := NewProvider(WithIssuerURL(issuerURL))
+	require.NoError(t, err)
+
+	_, err = provider.KeyFunc(context.Background())
+	require.Error(t, err)
+	assert.Equal(t, "could not fetch JWKS: jwk.Fetch: request returned status 500, expected 200", err.Error())
+}
+
+// TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID documents that, when keys are left
+// out and a single key remains, that key verifies tokens that have no "kid" (the validator passes
+// jws.WithUseDefault(true)). The signature still has to verify.
+func TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID(t *testing.T) {
+	newKeyWithoutKeyID := func(t *testing.T) jwk.Key {
+		t.Helper()
+		privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		require.NoError(t, err)
+		key, err := jwk.Import(privateKey)
+		require.NoError(t, err)
+		return key
+	}
+
+	signingKey := newKeyWithoutKeyID(t)
+	publicKey, err := jwk.PublicKeyOf(signingKey)
+	require.NoError(t, err)
+	publicKeyJSON, err := json.Marshal(publicKey)
+	require.NoError(t, err)
+
+	server := newJWKSServer(t, serveJWKS(fmt.Sprintf(`{"keys":[{"kty":"XYZ","kid":"unknown-key"},%s]}`, publicKeyJSON)))
+	issuerURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	validToken := signTestToken(t, server.URL, signingKey)
+	otherKeyToken := signTestToken(t, server.URL, newKeyWithoutKeyID(t))
+
+	for name, keyFunc := range keyFuncsFor(t, issuerURL) {
+		t.Run(name+" accepts a token without a kid that is signed with the remaining key", func(t *testing.T) {
+			v := newTestValidator(t, server.URL, keyFunc)
+
+			_, err := v.ValidateToken(context.Background(), validToken)
+			require.NoError(t, err)
+		})
+
+		t.Run(name+" rejects a token without a kid that is signed with another key", func(t *testing.T) {
+			v := newTestValidator(t, server.URL, keyFunc)
+
+			_, err := v.ValidateToken(context.Background(), otherKeyToken)
+			require.Error(t, err)
+		})
+	}
 }
