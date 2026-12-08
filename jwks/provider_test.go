@@ -389,3 +389,133 @@ func setupTestServer(
 
 	return httptest.NewServer(handler)
 }
+
+func Test_JWKSProvider_KeysOfAnUnknownType(t *testing.T) {
+	expectedJWKS, err := generateJWKS()
+	require.NoError(t, err)
+
+	rsaKey, err := json.Marshal(expectedJWKS.Keys[0])
+	require.NoError(t, err)
+
+	const (
+		mlDSAKey      = `{"kty":"AKP","alg":"ML-DSA-65","kid":"unusable-1","use":"sig","pub":"AAAA"}`
+		unknownKey    = `{"kty":"XYZ","kid":"unusable-2","use":"sig"}`
+		malformedRSA  = `{"kty":"RSA","kid":"malformed","use":"sig"}`
+		truncatedBody = `{"keys":[`
+	)
+
+	jwksServer := func(t *testing.T, body string) *url.URL {
+		t.Helper()
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, err := w.Write([]byte(body))
+			require.NoError(t, err)
+		}))
+		t.Cleanup(server.Close)
+
+		serverURL, err := url.Parse(server.URL)
+		require.NoError(t, err)
+
+		return serverURL
+	}
+
+	keyFuncs := map[string]func(*url.URL) func(context.Context) (interface{}, error){
+		"Provider": func(u *url.URL) func(context.Context) (interface{}, error) {
+			return NewProvider(u, WithCustomJWKSURI(u)).KeyFunc
+		},
+		"CachingProvider": func(u *url.URL) func(context.Context) (interface{}, error) {
+			return NewCachingProvider(u, 5*time.Minute, WithCustomJWKSURI(u)).KeyFunc
+		},
+	}
+
+	for name, keyFunc := range keyFuncs {
+		t.Run(name, func(t *testing.T) {
+			t.Run("It ignores keys of an unknown type listed before and after the usable key", func(t *testing.T) {
+				u := jwksServer(t, `{"keys":[`+mlDSAKey+`,`+string(rsaKey)+`,`+unknownKey+`]}`)
+
+				actual, err := keyFunc(u)(context.Background())
+				require.NoError(t, err)
+
+				jwks, ok := actual.(*jose.JSONWebKeySet)
+				require.True(t, ok)
+				require.Len(t, jwks.Keys, 1)
+				assert.Equal(t, "kid", jwks.Keys[0].KeyID)
+			})
+
+			t.Run("It still decodes a set that only holds usable keys", func(t *testing.T) {
+				u := jwksServer(t, `{"keys":[`+string(rsaKey)+`]}`)
+
+				actual, err := keyFunc(u)(context.Background())
+				require.NoError(t, err)
+
+				assert.Len(t, actual.(*jose.JSONWebKeySet).Keys, 1)
+			})
+
+			t.Run("It returns the go-jose error when none of the keys can be used", func(t *testing.T) {
+				u := jwksServer(t, `{"keys":[`+mlDSAKey+`,`+unknownKey+`]}`)
+
+				_, err := keyFunc(u)(context.Background())
+
+				require.Error(t, err)
+				assert.ErrorContains(t, err, "could not decode jwks")
+				assert.ErrorContains(t, err, "unknown json web key type 'AKP'")
+			})
+
+			t.Run("It still fails for a key of a known type that cannot be decoded", func(t *testing.T) {
+				u := jwksServer(t, `{"keys":[`+unknownKey+`,`+malformedRSA+`,`+string(rsaKey)+`]}`)
+
+				_, err := keyFunc(u)(context.Background())
+
+				require.Error(t, err)
+				assert.ErrorContains(t, err, "could not decode jwks")
+			})
+
+			t.Run("It still fails for a document that is cut off", func(t *testing.T) {
+				u := jwksServer(t, truncatedBody)
+
+				_, err := keyFunc(u)(context.Background())
+
+				require.Error(t, err)
+				assert.ErrorContains(t, err, "could not decode jwks")
+			})
+
+			for entryName, entry := range map[string]string{
+				"has no kty":         `{"kid":"no-kty","use":"sig"}`,
+				"has a null kty":     `{"kty":null,"kid":"null-kty"}`,
+				"has an empty kty":   `{"kty":"","kid":"empty-kty"}`,
+				"is null":            `null`,
+				"is an empty object": `{}`,
+			} {
+				t.Run("It still fails when an entry "+entryName, func(t *testing.T) {
+					u := jwksServer(t, `{"keys":[`+unknownKey+`,`+entry+`,`+string(rsaKey)+`]}`)
+
+					_, err := keyFunc(u)(context.Background())
+
+					require.Error(t, err)
+					assert.ErrorContains(t, err, "could not decode jwks")
+				})
+			}
+
+			t.Run("It still fails when the keys member is repeated", func(t *testing.T) {
+				u := jwksServer(t, `{"keys":[`+unknownKey+`,`+string(rsaKey)+`],"keys":[`+string(rsaKey)+`]}`)
+
+				_, err := keyFunc(u)(context.Background())
+
+				require.Error(t, err)
+				assert.ErrorContains(t, err, "could not decode jwks")
+			})
+
+			t.Run("It still decodes an empty set", func(t *testing.T) {
+				u := jwksServer(t, `{"keys":[]}`)
+
+				actual, err := keyFunc(u)(context.Background())
+				require.NoError(t, err)
+
+				jwks, ok := actual.(*jose.JSONWebKeySet)
+				require.True(t, ok)
+				assert.NotNil(t, jwks.Keys)
+				assert.Empty(t, jwks.Keys)
+			})
+		})
+	}
+}
