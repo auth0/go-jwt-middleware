@@ -1,13 +1,15 @@
 # Dynamic Issuer Resolution Example
 
-This example demonstrates how to dynamically determine allowed issuers at request time based on request context (tenant ID, subdomain, etc.) with user-managed caching.
+This example demonstrates how to dynamically determine allowed issuers at request time based on request context (brand ID, subdomain, etc.) with user-managed caching.
+
+> **Single tenant limitation:** If your issuers are Auth0 domains, they must all be custom domains of the same Auth0 tenant. Connecting multiple Auth0 tenants to a single API is not supported.
 
 ## Use Cases
 
-- **Multi-tenant SaaS**: Resolve issuers based on tenant from request context
+- **Multiple brands, one Auth0 tenant**: Resolve the custom domains for a brand from request context
 - **Database-backed configuration**: Store issuer lists in database, not code
-- **Dynamic tenant onboarding**: Add new tenants without restarting the application
-- **Per-tenant migration**: Support migration from old to new domains on a per-tenant basis
+- **Dynamic brand onboarding**: Add new custom domains without restarting the application
+- **Per-brand migration**: Support migration from old to new domains on a per-brand basis
 
 ## How It Works
 
@@ -15,17 +17,17 @@ This example uses `WithIssuersResolver` to determine allowed issuers dynamically
 
 ```go
 issuerResolver := func(ctx context.Context) ([]string, error) {
-    // Extract tenant ID from context
-    tenantID, _ := ctx.Value(tenantContextKey{}).(string)
+    // Extract brand ID from context
+    brandID, _ := ctx.Value(brandContextKey{}).(string)
 
     // Check cache first (fast path)
-    if cachedIssuers, found := cache.get(tenantID); found {
+    if cachedIssuers, found := cache.get(brandID); found {
         return cachedIssuers, nil
     }
 
     // Cache miss - query database (slow path)
-    issuers, _ := database.GetIssuers(tenantID)
-    cache.set(tenantID, issuers) // Cache for next request
+    issuers, _ := database.GetIssuers(brandID)
+    cache.set(brandID, issuers) // Cache for next request
 
     return issuers, nil
 }
@@ -41,9 +43,9 @@ jwtValidator, _ := validator.New(
 ## Architecture
 
 ```
-Request with X-Tenant-ID header
+Request with X-Brand-ID header
     ↓
-1. tenantMiddleware extracts tenant → adds to context
+1. brandMiddleware extracts brand → adds to context
     ↓
 2. JWT middleware validates token
     ↓
@@ -71,26 +73,26 @@ Request with X-Tenant-ID header
    mainHandler := setupHandler([]string{"your-api-identifier"})
    ```
 
-2. The example includes a mock database with three configured tenants:
-   - `tenant1`: Single issuer
-   - `tenant2`: Single issuer
-   - `tenant3`: Multiple issuers (migration scenario)
+2. The example includes a mock database with three configured brands:
+   - `brand1`: Single issuer
+   - `brand2`: Single issuer
+   - `brand3`: Multiple issuers (migration scenario)
 
 3. Run the server:
    ```bash
    go run main.go
    ```
 
-4. Test with different tenants:
+4. Test with different brands:
    ```bash
-   # Test with tenant1
-   curl -H "X-Tenant-ID: tenant1" \
-        -H "Authorization: Bearer YOUR_TENANT1_JWT" \
+   # Test with brand1
+   curl -H "X-Brand-ID: brand1" \
+        -H "Authorization: Bearer YOUR_BRAND1_JWT" \
         http://localhost:3000
 
-   # Test with tenant2
-   curl -H "X-Tenant-ID: tenant2" \
-        -H "Authorization: Bearer YOUR_TENANT2_JWT" \
+   # Test with brand2
+   curl -H "X-Brand-ID: brand2" \
+        -H "Authorization: Bearer YOUR_BRAND2_JWT" \
         http://localhost:3000
    ```
 
@@ -99,10 +101,10 @@ Request with X-Tenant-ID header
 Watch the console output to see caching in action:
 
 ```
-[Cache MISS] Querying database for tenant tenant1
-[Database] Tenant tenant1: [https://tenant1.auth0.com/] (cached for 5m)
-[Cache HIT] Tenant tenant1: [https://tenant1.auth0.com/]
-[Cache HIT] Tenant tenant1: [https://tenant1.auth0.com/]
+[Cache MISS] Querying database for brand brand1
+[Database] Brand brand1: [https://auth.brand-a.example.com/] (cached for 5m)
+[Cache HIT] Brand brand1: [https://auth.brand-a.example.com/]
+[Cache HIT] Brand brand1: [https://auth.brand-a.example.com/]
 ```
 
 First request is a cache miss (~10ms), subsequent requests are cache hits (< 1ms).
@@ -121,8 +123,8 @@ func createRedisCache(redisClient *redis.Client) issuerCache {
     }
 }
 
-func (c *redisCache) get(tenantID string) ([]string, bool) {
-    result, err := c.client.Get(ctx, "issuers:"+tenantID).Result()
+func (c *redisCache) get(brandID string) ([]string, bool) {
+    result, err := c.client.Get(ctx, "issuers:"+brandID).Result()
     if err != nil {
         return nil, false
     }
@@ -130,21 +132,21 @@ func (c *redisCache) get(tenantID string) ([]string, bool) {
 }
 ```
 
-### Extracting Tenant from Subdomain
+### Extracting Brand from Subdomain
 
 ```go
-func tenantMiddleware(next http.Handler) http.Handler {
+func brandMiddleware(next http.Handler) http.Handler {
     return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        // Extract tenant from subdomain: tenant1.api.example.com
+        // Extract brand from subdomain: brand1.api.example.com
         host := r.Host
         parts := strings.Split(host, ".")
         if len(parts) < 3 {
             http.Error(w, "Invalid host", http.StatusBadRequest)
             return
         }
-        tenantID := parts[0]
+        brandID := parts[0]
 
-        ctx := context.WithValue(r.Context(), tenantContextKey{}, tenantID)
+        ctx := context.WithValue(r.Context(), brandContextKey{}, brandID)
         next.ServeHTTP(w, r.WithContext(ctx))
     })
 }
@@ -155,9 +157,9 @@ func tenantMiddleware(next http.Handler) http.Handler {
 ```go
 import "database/sql"
 
-func getTenantIssuersFromDB(ctx context.Context, tenantID string) ([]string, error) {
-    query := `SELECT issuer_url FROM tenant_issuers WHERE tenant_id = $1 AND active = true`
-    rows, err := db.QueryContext(ctx, query, tenantID)
+func getBrandIssuersFromDB(ctx context.Context, brandID string) ([]string, error) {
+    query := `SELECT issuer_url FROM brand_issuers WHERE brand_id = $1 AND active = true`
+    rows, err := db.QueryContext(ctx, query, brandID)
     if err != nil {
         return nil, err
     }

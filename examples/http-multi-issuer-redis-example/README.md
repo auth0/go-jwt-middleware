@@ -1,17 +1,19 @@
 # Multi-Issuer HTTP Example with Redis Cache
 
-This example demonstrates how to use the JWT middleware with multiple issuers (multi-tenant) using a Redis-backed cache for JWKS.
+This example demonstrates how to use the JWT middleware with multiple issuers (custom domains of one Auth0 tenant) using a Redis-backed cache for JWKS.
+
+> **Single tenant limitation:** If your issuers are Auth0 domains, they must all be custom domains of the same Auth0 tenant. Connecting multiple Auth0 tenants to a single API is not supported.
 
 ## Why Use Redis Cache?
 
-**IMPORTANT**: For applications with **100+ tenants/issuers**, it is strongly recommended to use a custom cache implementation like Redis instead of the default in-memory cache.
+**IMPORTANT**: For applications with **100+ issuers**, it is strongly recommended to use a custom cache implementation like Redis instead of the default in-memory cache.
 
 ### Benefits of Redis Cache:
 
-1. **Memory Efficiency**: The default in-memory cache creates a separate cached JWKS entry per issuer, which can consume significant memory with many tenants
-2. **Scalability**: Redis allows you to scale to hundreds or thousands of tenants without memory concerns
+1. **Memory Efficiency**: The default in-memory cache creates a separate cached JWKS entry per issuer, which can consume significant memory with many issuers
+2. **Scalability**: Redis allows you to scale to hundreds or thousands of issuers without memory concerns
 3. **Shared Cache**: Multiple application instances can share the same Redis cache, reducing redundant JWKS fetches
-4. **Better Performance**: Avoids memory pressure and potential GC issues in high-tenant scenarios
+4. **Better Performance**: Avoids memory pressure and potential GC issues in high-issuer scenarios
 
 ## Prerequisites
 
@@ -47,8 +49,8 @@ Update the following in `main.go`:
 
 ```go
 issuers := []string{
-    "https://tenant1.auth0.com/",
-    "https://tenant2.auth0.com/",
+    "https://auth.brand-a.example.com/",
+    "https://auth.brand-b.example.com/",
     // Add as many issuers as needed - Redis handles the memory management
 }
 
@@ -115,7 +117,7 @@ The response will show which issuer validated the token:
 
 ```json
 {
-  "issuer": "https://tenant1.auth0.com/",
+  "issuer": "https://auth.brand-a.example.com/",
   "subject": "auth0|123456",
   "claims": { ... }
 }

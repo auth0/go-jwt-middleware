@@ -87,19 +87,19 @@ func (m *mockOIDCServer) generateToken(t *testing.T, subject, name string) strin
 	return string(signed)
 }
 
-func TestMultiIssuerExample_Tenant1Token(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+func TestMultiIssuerExample_BrandAToken(t *testing.T) {
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	tenant2 := newMockOIDCServer(t, "")
-	defer tenant2.Close()
+	brandB := newMockOIDCServer(t, "")
+	defer brandB.Close()
 
-	issuers := []string{tenant1.Issuer, tenant2.Issuer}
+	issuers := []string{brandA.Issuer, brandB.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	token := tenant1.generateToken(t, "user123", "Tenant 1 User")
+	token := brandA.generateToken(t, "user123", "Brand A User")
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
@@ -115,23 +115,23 @@ func TestMultiIssuerExample_Tenant1Token(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify response contains issuer and subject
-	assert.Contains(t, string(body), tenant1.Issuer)
+	assert.Contains(t, string(body), brandA.Issuer)
 	assert.Contains(t, string(body), "user123")
 }
 
-func TestMultiIssuerExample_Tenant2Token(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+func TestMultiIssuerExample_BrandBToken(t *testing.T) {
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	tenant2 := newMockOIDCServer(t, "")
-	defer tenant2.Close()
+	brandB := newMockOIDCServer(t, "")
+	defer brandB.Close()
 
-	issuers := []string{tenant1.Issuer, tenant2.Issuer}
+	issuers := []string{brandA.Issuer, brandB.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	token := tenant2.generateToken(t, "user456", "Tenant 2 User")
+	token := brandB.generateToken(t, "user456", "Brand B User")
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
@@ -147,28 +147,28 @@ func TestMultiIssuerExample_Tenant2Token(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify response contains issuer and subject
-	assert.Contains(t, string(body), tenant2.Issuer)
+	assert.Contains(t, string(body), brandB.Issuer)
 	assert.Contains(t, string(body), "user456")
 }
 
-func TestMultiIssuerExample_ThreeTenants(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+func TestMultiIssuerExample_ThreeBrands(t *testing.T) {
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	tenant2 := newMockOIDCServer(t, "")
-	defer tenant2.Close()
+	brandB := newMockOIDCServer(t, "")
+	defer brandB.Close()
 
-	tenant3 := newMockOIDCServer(t, "")
-	defer tenant3.Close()
+	brandC := newMockOIDCServer(t, "")
+	defer brandC.Close()
 
-	issuers := []string{tenant1.Issuer, tenant2.Issuer, tenant3.Issuer}
+	issuers := []string{brandA.Issuer, brandB.Issuer, brandC.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	// Test all three tenants work
-	for i, tenant := range []*mockOIDCServer{tenant1, tenant2, tenant3} {
-		token := tenant.generateToken(t, fmt.Sprintf("user%d", i), fmt.Sprintf("Tenant %d User", i+1))
+	// Test all three brands work
+	for i, brand := range []*mockOIDCServer{brandA, brandB, brandC} {
+		token := brand.generateToken(t, fmt.Sprintf("user%d", i), fmt.Sprintf("Brand %d User", i+1))
 
 		req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 		require.NoError(t, err)
@@ -183,23 +183,23 @@ func TestMultiIssuerExample_ThreeTenants(t *testing.T) {
 }
 
 func TestMultiIssuerExample_UnauthorizedIssuer(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	tenant2 := newMockOIDCServer(t, "")
-	defer tenant2.Close()
+	brandB := newMockOIDCServer(t, "")
+	defer brandB.Close()
 
-	unauthorizedTenant := newMockOIDCServer(t, "")
-	defer unauthorizedTenant.Close()
+	unauthorizedBrand := newMockOIDCServer(t, "")
+	defer unauthorizedBrand.Close()
 
-	// Only tenant1 and tenant2 are allowed
-	issuers := []string{tenant1.Issuer, tenant2.Issuer}
+	// Only brandA and brandB are allowed
+	issuers := []string{brandA.Issuer, brandB.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
 	// Token from unauthorized issuer
-	token := unauthorizedTenant.generateToken(t, "user999", "Unauthorized User")
+	token := unauthorizedBrand.generateToken(t, "user999", "Unauthorized User")
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
@@ -220,10 +220,10 @@ func TestMultiIssuerExample_UnauthorizedIssuer(t *testing.T) {
 }
 
 func TestMultiIssuerExample_MissingToken(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
@@ -239,10 +239,10 @@ func TestMultiIssuerExample_MissingToken(t *testing.T) {
 }
 
 func TestMultiIssuerExample_InvalidToken(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
@@ -259,28 +259,28 @@ func TestMultiIssuerExample_InvalidToken(t *testing.T) {
 }
 
 func TestMultiIssuerExample_TokenSignedWithWrongKey(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	otherTenant := newMockOIDCServer(t, "")
-	defer otherTenant.Close()
+	otherBrand := newMockOIDCServer(t, "")
+	defer otherBrand.Close()
 
-	// Only tenant1 is allowed
-	issuers := []string{tenant1.Issuer}
+	// Only brandA is allowed
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	// Generate token with tenant1's issuer but signed with different key
+	// Generate token with brandA's issuer but signed with different key
 	token := jwt.New()
-	token.Set(jwt.IssuerKey, tenant1.Issuer) // Claims to be tenant1
+	token.Set(jwt.IssuerKey, brandA.Issuer) // Claims to be brandA
 	token.Set(jwt.AudienceKey, []string{testAudience})
 	token.Set(jwt.SubjectKey, "user123")
 	token.Set(jwt.IssuedAtKey, time.Now())
 	token.Set(jwt.ExpirationKey, time.Now().Add(1*time.Hour))
 
-	// But signed with different key (otherTenant's key)
-	signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), otherTenant.PrivateKey))
+	// But signed with different key (otherBrand's key)
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), otherBrand.PrivateKey))
 	require.NoError(t, err)
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
@@ -297,19 +297,19 @@ func TestMultiIssuerExample_TokenSignedWithWrongKey(t *testing.T) {
 
 func TestMultiIssuerExample_SSRFPrevention(t *testing.T) {
 	// This test verifies that issuer validation happens BEFORE JWKS fetch
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	unauthorizedTenant := newMockOIDCServer(t, "")
-	defer unauthorizedTenant.Close()
+	unauthorizedBrand := newMockOIDCServer(t, "")
+	defer unauthorizedBrand.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
 	// Token with unauthorized issuer
-	token := unauthorizedTenant.generateToken(t, "user999", "Unauthorized")
+	token := unauthorizedBrand.generateToken(t, "user999", "Unauthorized")
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
@@ -325,23 +325,23 @@ func TestMultiIssuerExample_SSRFPrevention(t *testing.T) {
 }
 
 func TestMultiIssuerExample_ExpiredToken(t *testing.T) {
-	tenant1 := newMockOIDCServer(t, "")
-	defer tenant1.Close()
+	brandA := newMockOIDCServer(t, "")
+	defer brandA.Close()
 
-	issuers := []string{tenant1.Issuer}
+	issuers := []string{brandA.Issuer}
 	handler := setupHandler(issuers, []string{testAudience})
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
 	// Create expired token
 	token := jwt.New()
-	token.Set(jwt.IssuerKey, tenant1.Issuer)
+	token.Set(jwt.IssuerKey, brandA.Issuer)
 	token.Set(jwt.AudienceKey, []string{testAudience})
 	token.Set(jwt.SubjectKey, "user123")
 	token.Set(jwt.IssuedAtKey, time.Now().Add(-2*time.Hour))
 	token.Set(jwt.ExpirationKey, time.Now().Add(-1*time.Hour)) // Expired 1 hour ago
 
-	signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), tenant1.PrivateKey))
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), brandA.PrivateKey))
 	require.NoError(t, err)
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)

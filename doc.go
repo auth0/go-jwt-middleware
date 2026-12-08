@@ -284,13 +284,18 @@ Access in handlers:
 
 # Multiple Issuers
 
-Accept JWTs from multiple issuers simultaneously - ideal for multi-tenant SaaS
-applications, domain migrations, or enterprise deployments.
+Accept JWTs from multiple issuers simultaneously, for example when one Auth0
+tenant is served through several custom domains (MCD) or during a domain
+migration.
+
+Single tenant limitation: if your issuers are Auth0 domains, they must all be
+custom domains of the same Auth0 tenant. Connecting multiple Auth0 tenants to a
+single API is not supported.
 
 When to use each approach:
-  - WithIssuer (single): Simple API with one Auth0 tenant
-  - WithIssuers (static list): Fixed set of issuers (< 10 tenants), domain migration
-  - WithIssuersResolver (dynamic): Multi-tenant SaaS with 100s+ tenants, DB-backed config
+  - WithIssuer (single): Simple API with one Auth0 domain
+  - WithIssuers (static list): Fixed set of issuers (< 10), domain migration
+  - WithIssuersResolver (dynamic): Many custom domains (e.g. one per brand), DB-backed config
 
 Choosing the right JWKS provider:
   - CachingProvider: Use with WithIssuer (single issuer only)
@@ -313,9 +318,9 @@ Static issuer list (configured at startup):
 	    validator.WithKeyFunc(provider.KeyFunc),
 	    validator.WithAlgorithm(validator.RS256),
 	    validator.WithIssuers([]string{
-	        "https://tenant1.auth0.com/",
-	        "https://tenant2.auth0.com/",
-	        "https://tenant3.auth0.com/",
+	        "https://auth.brand-a.example.com/",
+	        "https://auth.brand-b.example.com/",
+	        "https://auth.brand-c.example.com/",
 	    }),
 	    validator.WithAudience("your-api-identifier"),
 	)
@@ -326,19 +331,19 @@ Dynamic issuer resolution (determined at request time):
 	    validator.WithKeyFunc(provider.KeyFunc),
 	    validator.WithAlgorithm(validator.RS256),
 	    validator.WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-	        // Extract tenant from context
-	        tenantID := ctx.Value("tenant").(string)
+	        // Extract brand from context
+	        brandID := ctx.Value("brand").(string)
 
 	        // Check cache (user-managed)
-	        if cached, found := cache.Get(tenantID); found {
+	        if cached, found := cache.Get(brandID); found {
 	            return cached, nil
 	        }
 
 	        // Query database
-	        issuers, _ := db.GetIssuersForTenant(ctx, tenantID)
+	        issuers, _ := db.GetIssuersForBrand(ctx, brandID)
 
 	        // Cache for 5 minutes
-	        cache.Set(tenantID, issuers, 5*time.Minute)
+	        cache.Set(brandID, issuers, 5*time.Minute)
 	        return issuers, nil
 	    }),
 	    validator.WithAudience("your-api-identifier"),
@@ -376,7 +381,7 @@ Mixed-algorithm MCD (symmetric + asymmetric issuers):
 	        validator.HS256,
 	    }),
 	    validator.WithIssuers([]string{
-	        "https://tenant1.auth0.com/",              // RS256 via OIDC discovery
+	        "https://auth.brand-a.example.com/",              // RS256 via OIDC discovery
 	        "https://internal-service.example.com/",    // HS256 via pre-shared secret
 	    }),
 	    validator.WithAudience("your-api-identifier"),

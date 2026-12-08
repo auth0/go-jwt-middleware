@@ -130,7 +130,7 @@ func WithIssuers(issuers []string) Option {
 //
 // The resolver function receives the request context and should return a list of allowed issuers.
 // This enables use cases like:
-//   - Multi-tenant SaaS applications (resolve issuer based on tenant from context)
+//   - Multiple custom domains of one Auth0 tenant (resolve issuers based on brand or host from context)
 //   - Database-backed issuer lists
 //   - Dynamic issuer allowlists
 //
@@ -151,21 +151,21 @@ func WithIssuers(issuers []string) Option {
 //
 //	validator.New(
 //	    validator.WithIssuersResolver(func(ctx context.Context) ([]string, error) {
-//	        tenant := TenantFromContext(ctx)
+//	        brand := BrandFromContext(ctx)
 //
 //	        // Check cache first (user-managed caching)
-//	        if cached, err := redis.Get("issuers:"+tenant).Result(); err == nil {
+//	        if cached, err := redis.Get("issuers:"+brand).Result(); err == nil {
 //	            return parseIssuers(cached), nil
 //	        }
 //
 //	        // Fallback to database query
-//	        issuers, err := db.GetIssuers(ctx, tenant)
+//	        issuers, err := db.GetIssuers(ctx, brand)
 //	        if err != nil {
 //	            return nil, err
 //	        }
 //
 //	        // Cache for next request
-//	        redis.Set("issuers:"+tenant, format(issuers), 5*time.Minute)
+//	        redis.Set("issuers:"+brand, format(issuers), 5*time.Minute)
 //	        return issuers, nil
 //	    }),
 //	    // ... other options
