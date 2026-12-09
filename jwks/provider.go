@@ -18,6 +18,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/auth0/go-jwt-middleware/v3/internal/oidc"
+	"github.com/auth0/go-jwt-middleware/v3/validator"
 )
 
 // KeySet represents a set of JSON Web Keys.
@@ -246,18 +247,20 @@ func keysMember(body []byte) ([]json.RawMessage, bool) {
 // jwxCache wraps jwx's Cache to implement our Cache interface with proper concurrency handling.
 // This adapter allows us to swap out the underlying cache implementation.
 type jwxCache struct {
-	httpClient *http.Client
-	cacheMu    sync.RWMutex
-	cache      map[string]*cachedJWKS
-	refreshTTL time.Duration
+	httpClient                  *http.Client
+	cacheMu                     sync.RWMutex
+	cache                       map[string]*cachedJWKS
+	refreshTTL                  time.Duration
+	unknownKeyIDRefetchInterval time.Duration
 }
 
 type cachedJWKS struct {
-	set        jwk.Set
-	expiresAt  time.Time
-	refreshAt  time.Time   // Proactive refresh threshold (80% of TTL)
-	refreshing atomic.Bool // Prevents multiple background refreshes
-	fetchMu    sync.Mutex  // Ensures only one fetch per URI at a time
+	set                     jwk.Set
+	expiresAt               time.Time
+	refreshAt               time.Time   // Proactive refresh threshold (80% of TTL)
+	refreshing              atomic.Bool // Prevents multiple background refreshes
+	fetchMu                 sync.Mutex  // Ensures only one fetch per URI at a time
+	lastUnknownKeyIDRefetch time.Time   // Guarded by fetchMu
 }
 
 func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
@@ -277,6 +280,12 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 			// Detach from the request's cancellation so the refresh is not aborted
 			// when the request completes, while keeping its context values.
 			go c.backgroundRefresh(context.WithoutCancel(ctx), jwksURI, cached)
+		}
+
+		if keyID, ok := validator.KeyIDFromContext(ctx); ok && c.unknownKeyIDRefetchInterval > 0 {
+			if _, found := result.LookupKeyID(keyID); !found {
+				return c.refetchForUnknownKeyID(ctx, jwksURI, cached, keyID), nil
+			}
 		}
 
 		return result, nil
@@ -320,17 +329,50 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 		return nil, fmt.Errorf("could not fetch JWKS: %w", err)
 	}
 
-	// Respect Cache-Control max-age from the JWKS endpoint.
-	// - If max-age > configured TTL: extend to max-age (provider allows longer caching)
-	// - If max-age < configured TTL: shorten to max-age (provider needs faster rotation, e.g. key rollover)
-	// - If no Cache-Control header: use configured TTL as-is
+	c.store(cached, set, cacheTTL, now)
+
+	return set, nil
+}
+
+// refetchForUnknownKeyID refetches the JWKS when a token's kid is not in the cached set, so that
+// a key added by the issuer is picked up before the cache expires. The attempt is rate limited per
+// JWKS URI and recorded even when it fails, so that a struggling IdP is not hit repeatedly. On
+// failure, the cached set is served.
+func (c *jwxCache) refetchForUnknownKeyID(ctx context.Context, jwksURI string, cached *cachedJWKS, keyID string) jwk.Set {
+	cached.fetchMu.Lock()
+	defer cached.fetchMu.Unlock()
+
+	c.cacheMu.RLock()
+	current := cached.set
+	c.cacheMu.RUnlock()
+
+	_, found := current.LookupKeyID(keyID)
+	if found {
+		return current
+	}
+	rateLimited := time.Since(cached.lastUnknownKeyIDRefetch) < c.unknownKeyIDRefetchInterval
+	if rateLimited {
+		return current
+	}
+	cached.lastUnknownKeyIDRefetch = time.Now()
+
+	set, cacheTTL, err := c.fetchWithCacheControl(ctx, jwksURI)
+	if err != nil {
+		return current
+	}
+	c.store(cached, set, cacheTTL, time.Now())
+
+	return set
+}
+
+// store caches the set, respecting Cache-Control max-age from the JWKS endpoint.
+// - If max-age > configured TTL: extend to max-age (provider allows longer caching)
+// - If max-age < configured TTL: shorten to max-age (provider needs faster rotation, e.g. key rollover)
+// - If no Cache-Control header: use configured TTL as-is
+func (c *jwxCache) store(cached *cachedJWKS, set jwk.Set, cacheTTL time.Duration, now time.Time) {
 	effectiveTTL := c.refreshTTL
 	if cacheTTL > 0 {
-		if cacheTTL < c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP wants shorter TTL - respect key rotation signals
-		} else if cacheTTL > c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP allows longer caching - reduce fetch frequency
-		}
+		effectiveTTL = cacheTTL
 	}
 
 	// Update cache - must hold cacheMu to synchronize with readers in fast path
@@ -339,8 +381,6 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 	cached.expiresAt = now.Add(effectiveTTL)
 	cached.refreshAt = now.Add(effectiveTTL * 4 / 5) // Refresh at 80% of TTL
 	c.cacheMu.Unlock()
-
-	return set, nil
 }
 
 // fetchWithCacheControl fetches JWKS and extracts TTL from Cache-Control headers.
@@ -436,6 +476,16 @@ func parseCacheControl(cacheControl string) time.Duration {
 func (c *jwxCache) backgroundRefresh(ctx context.Context, jwksURI string, cached *cachedJWKS) {
 	defer cached.refreshing.Store(false)
 
+	cached.fetchMu.Lock()
+	defer cached.fetchMu.Unlock()
+
+	c.cacheMu.RLock()
+	alreadyRefreshed := time.Now().Before(cached.refreshAt)
+	c.cacheMu.RUnlock()
+	if alreadyRefreshed {
+		return
+	}
+
 	// Bound the background refresh with its own timeout. ctx is detached from the
 	// request's cancellation by the caller, so only this timeout applies.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -447,26 +497,7 @@ func (c *jwxCache) backgroundRefresh(ctx context.Context, jwksURI string, cached
 		return
 	}
 
-	// Respect Cache-Control max-age from the JWKS endpoint.
-	// - If max-age > configured TTL: extend to max-age (provider allows longer caching)
-	// - If max-age < configured TTL: shorten to max-age (provider needs faster rotation, e.g. key rollover)
-	// - If no Cache-Control header: use configured TTL as-is
-	effectiveTTL := c.refreshTTL
-	if cacheTTL > 0 {
-		if cacheTTL < c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP wants shorter TTL - respect key rotation signals
-		} else if cacheTTL > c.refreshTTL {
-			effectiveTTL = cacheTTL // IdP allows longer caching - reduce fetch frequency
-		}
-	}
-
-	// Update cache with fresh data
-	now := time.Now()
-	c.cacheMu.Lock()
-	cached.set = set
-	cached.expiresAt = now.Add(effectiveTTL)
-	cached.refreshAt = now.Add(effectiveTTL * 4 / 5) // Refresh at 80% of TTL
-	c.cacheMu.Unlock()
+	c.store(cached, set, cacheTTL, time.Now())
 }
 
 // CachingProvider handles getting JWKS from the specified IssuerURL
@@ -518,8 +549,9 @@ type CachingProvider struct {
 // Returns an error if the cache cannot be initialized.
 func NewCachingProvider(opts ...any) (*CachingProvider, error) {
 	config := &cachingProviderConfig{
-		httpClient: &http.Client{Timeout: 30 * time.Second},
-		cacheTTL:   15 * time.Minute, // Default to 15 minutes
+		httpClient:                  &http.Client{Timeout: 30 * time.Second},
+		cacheTTL:                    15 * time.Minute, // Default to 15 minutes
+		unknownKeyIDRefetchInterval: 5 * time.Minute,
 	}
 
 	// Apply all options with type switching to support both option types
@@ -574,9 +606,10 @@ func NewCachingProvider(opts ...any) (*CachingProvider, error) {
 	} else {
 		// Initialize default jwx cache adapter with simple in-memory caching
 		cp.cache = &jwxCache{
-			httpClient: config.httpClient,
-			cache:      make(map[string]*cachedJWKS),
-			refreshTTL: config.cacheTTL,
+			httpClient:                  config.httpClient,
+			cache:                       make(map[string]*cachedJWKS),
+			refreshTTL:                  config.cacheTTL,
+			unknownKeyIDRefetchInterval: config.unknownKeyIDRefetchInterval,
 		}
 	}
 
