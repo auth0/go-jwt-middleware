@@ -150,7 +150,7 @@ func withoutUnknownKeyTypes(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 
-	kept := make([]josejson.RawMessage, 0, len(document.Keys))
+	kept := make([][]byte, 0, len(document.Keys))
 	skipped := false
 
 	for _, entry := range document.Keys {
@@ -172,14 +172,10 @@ func withoutUnknownKeyTypes(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 
-	filtered, err := josejson.Marshal(struct {
-		Keys []josejson.RawMessage `json:"keys"`
-	}{Keys: kept})
-	if err != nil {
-		return nil, false
-	}
+	// Every entry was read from a valid document, so joining them cannot produce invalid JSON.
+	filtered := append([]byte(`{"keys":[`), bytes.Join(kept, []byte(","))...)
 
-	return filtered, true
+	return append(filtered, `]}`...), true
 }
 
 // CachingProvider handles getting JWKS from the specified IssuerURL

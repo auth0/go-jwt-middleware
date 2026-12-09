@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -468,6 +469,33 @@ func Test_JWKSProvider_KeysOfAnUnknownType(t *testing.T) {
 
 				require.Error(t, err)
 				assert.ErrorContains(t, err, "could not decode jwks")
+			})
+
+			t.Run("It still fails for a key of a known type that cannot be decoded when no key is skipped", func(t *testing.T) {
+				u := jwksServer(t, `{"keys":[`+malformedRSA+`,`+string(rsaKey)+`]}`)
+
+				_, err := keyFunc(u)(context.Background())
+
+				require.Error(t, err)
+				assert.ErrorContains(t, err, "could not decode jwks")
+			})
+
+			t.Run("It fails when the response body cannot be read completely", func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Length", "1000")
+					_, err := w.Write([]byte(`{"keys":[`))
+					require.NoError(t, err)
+				}))
+				t.Cleanup(server.Close)
+
+				u, err := url.Parse(server.URL)
+				require.NoError(t, err)
+
+				_, err = keyFunc(u)(context.Background())
+
+				require.Error(t, err)
+				assert.ErrorContains(t, err, "could not decode jwks")
+				assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			})
 
 			t.Run("It still fails for a document that is cut off", func(t *testing.T) {
