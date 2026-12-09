@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -1864,4 +1865,78 @@ func TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
+	servedKeys := jwk.NewSet()
+	var requestCount atomic.Int32
+	server := newJWKSServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		requestCount.Add(1)
+		_ = json.NewEncoder(w).Encode(servedKeys)
+	})
+	issuer := server.URL
+	issuerURL, err := url.Parse(issuer)
+	require.NoError(t, err)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	oldKey := newTestSigningKey(t, "old-key")
+	newKey := newTestSigningKey(t, "new-key")
+	oldPublicKey, err := jwk.PublicKeyOf(oldKey)
+	require.NoError(t, err)
+	newPublicKey, err := jwk.PublicKeyOf(newKey)
+	require.NoError(t, err)
+	laterKey := newTestSigningKey(t, "later-key")
+	laterPublicKey, err := jwk.PublicKeyOf(laterKey)
+	require.NoError(t, err)
+	oldKeyToken := signTestToken(t, issuer, oldKey)
+	newKeyToken := signTestToken(t, issuer, newKey)
+	laterKeyToken := signTestToken(t, issuer, laterKey)
+
+	reset := func(t *testing.T) *validator.Validator {
+		t.Helper()
+
+		require.NoError(t, servedKeys.Clear())
+		require.NoError(t, servedKeys.AddKey(oldPublicKey))
+
+		provider, err := NewCachingProvider(WithIssuerURL(issuerURL), WithCustomClient(client))
+		require.NoError(t, err)
+		v := newTestValidator(t, issuer, provider.KeyFunc)
+
+		_, err = v.ValidateToken(t.Context(), oldKeyToken)
+		require.NoError(t, err)
+		requestCount.Store(0)
+
+		return v
+	}
+
+	t.Run("refetches when the kid is unknown", func(t *testing.T) {
+		v := reset(t)
+		require.NoError(t, servedKeys.AddKey(newPublicKey))
+
+		_, err := v.ValidateToken(t.Context(), newKeyToken)
+		require.NoError(t, err)
+		require.Equal(t, int32(1), requestCount.Load())
+	})
+
+	t.Run("rate limits refetches until the interval passes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			v := reset(t)
+
+			require.NoError(t, servedKeys.AddKey(newPublicKey))
+			_, err := v.ValidateToken(t.Context(), newKeyToken)
+			require.NoError(t, err)
+			require.Equal(t, int32(1), requestCount.Load())
+
+			require.NoError(t, servedKeys.AddKey(laterPublicKey))
+			_, err = v.ValidateToken(t.Context(), laterKeyToken)
+			require.ErrorContains(t, err, `failed to find key with key ID "later-key"`)
+			require.Equal(t, int32(1), requestCount.Load(), "refetch must be rate limited")
+
+			time.Sleep(5 * time.Minute)
+
+			_, err = v.ValidateToken(t.Context(), laterKeyToken)
+			require.NoError(t, err)
+			require.Equal(t, int32(2), requestCount.Load())
+		})
+	})
 }
