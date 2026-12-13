@@ -188,6 +188,8 @@ func WithMultiIssuerCacheTTL(ttl time.Duration) MultiIssuerProviderOption {
 
 // WithMultiIssuerUnknownKeyIDRefetchInterval sets WithUnknownKeyIDRefetchInterval for all
 // per-issuer providers. Each issuer is rate limited independently.
+// Defaults to 5 minutes. Zero disables the refetch.
+// It has no effect when a custom cache is set with WithMultiIssuerCache.
 func WithMultiIssuerUnknownKeyIDRefetchInterval(interval time.Duration) MultiIssuerProviderOption {
 	return func(c *multiIssuerConfig) error {
 		if interval < 0 {
