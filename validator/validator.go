@@ -56,6 +56,13 @@ func SetIssuerInContext(ctx context.Context, issuer string) context.Context {
 	return context.WithValue(ctx, issuerContextKey, issuer)
 }
 
+// SetKeyIDInContext stores the kid in the context.
+// This is primarily used for testing purposes. In production, the kid is automatically
+// set by ValidateToken after issuer validation.
+func SetKeyIDInContext(ctx context.Context, keyID string) context.Context {
+	return context.WithValue(ctx, keyIDContextKey, keyID)
+}
+
 // Signature algorithms
 const (
 	EdDSA  = SignatureAlgorithm("EdDSA")
@@ -264,7 +271,7 @@ func (v *Validator) ValidateToken(ctx context.Context, tokenString string) (any,
 		return nil, core.NewValidationError(core.ErrorCodeInvalidIssuer, "issuer validation failed", err)
 	}
 	if keyID, ok := sigs[0].ProtectedHeaders().KeyID(); ok && keyID != "" {
-		ctx = context.WithValue(ctx, keyIDContextKey, keyID)
+		ctx = SetKeyIDInContext(ctx, keyID)
 	}
 
 	// Step 4: Get the verification key (now safe to fetch from validated issuer)
