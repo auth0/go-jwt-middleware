@@ -263,7 +263,7 @@ func (v *Validator) ValidateToken(ctx context.Context, tokenString string) (any,
 	if err := v.validateIssuerWithResolver(ctx, issuer); err != nil {
 		return nil, core.NewValidationError(core.ErrorCodeInvalidIssuer, "issuer validation failed", err)
 	}
-	if keyID, ok := sigs[0].ProtectedHeaders().KeyID(); ok {
+	if keyID, ok := sigs[0].ProtectedHeaders().KeyID(); ok && keyID != "" {
 		ctx = context.WithValue(ctx, keyIDContextKey, keyID)
 	}
 
