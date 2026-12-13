@@ -114,6 +114,7 @@ type providerEntry struct {
 //   - WithMultiIssuerHTTPClient: Custom HTTP client (default: 30s timeout)
 //   - WithMultiIssuerCache: Custom cache implementation (e.g., Redis)
 //   - WithMaxProviders: Maximum number of cached providers (default: 100)
+//   - WithMultiIssuerUnknownKeyIDRefetchInterval: Minimum interval between refetches for an unknown kid (default: 5 minutes, 0 disables)
 //
 // Example:
 //

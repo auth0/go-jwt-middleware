@@ -537,6 +537,7 @@ type CachingProvider struct {
 //   - WithCustomJWKSURI: Custom JWKS URI (skips discovery)
 //   - WithCustomClient: Custom HTTP client
 //   - WithCache: Custom cache implementation
+//   - WithUnknownKeyIDRefetchInterval: Minimum interval between refetches for an unknown kid (default: 5 minutes, 0 disables)
 //
 // Example:
 //
