@@ -1,5 +1,11 @@
 # Change Log
 
+## [v2.3.2](https://github.com/auth0/go-jwt-middleware/tree/v2.3.2) (2026-12-15)
+[Full Changelog](https://github.com/auth0/go-jwt-middleware/compare/v2.3.1...v2.3.2)
+
+**Fixed**
+- fix: skip keys of an unknown type when decoding the JWKS (v2) [\#492](https://github.com/auth0/go-jwt-middleware/pull/492) ([frederikprijck](https://github.com/frederikprijck))
+
 ## [v2.3.1](https://github.com/auth0/go-jwt-middleware/tree/v2.3.1) (2025-11-20)
 [Full Changelog](https://github.com/auth0/go-jwt-middleware/compare/v2.3.0...v2.3.1)
 
