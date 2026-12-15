@@ -1,9 +1,11 @@
 package jwks
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sync"
@@ -11,6 +13,7 @@ import (
 
 	"golang.org/x/sync/semaphore"
 	"gopkg.in/go-jose/go-jose.v2"
+	josejson "gopkg.in/go-jose/go-jose.v2/json"
 
 	"github.com/auth0/go-jwt-middleware/v2/internal/oidc"
 )
@@ -87,12 +90,92 @@ func (p *Provider) KeyFunc(ctx context.Context) (interface{}, error) {
 	}
 	defer response.Body.Close()
 
-	var jwks jose.JSONWebKeySet
-	if err := json.NewDecoder(response.Body).Decode(&jwks); err != nil {
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
 		return nil, fmt.Errorf("could not decode jwks: %w", err)
 	}
 
-	return &jwks, nil
+	jwks, err := decodeJWKS(body)
+	if err != nil {
+		return nil, fmt.Errorf("could not decode jwks: %w", err)
+	}
+
+	return jwks, nil
+}
+
+// supportedKeyTypes are the "kty" values go-jose can decode, see the switch in
+// jose.JSONWebKey.UnmarshalJSON.
+var supportedKeyTypes = map[string]bool{"RSA": true, "EC": true, "OKP": true, "oct": true}
+
+// decodeJWKS decodes a JWKS the way jose.JSONWebKeySet does. go-jose fails to decode the whole
+// set on the first key with a "kty" it does not know, so one key of another type, for example a
+// key of a newer type, would make every key of the set unusable. RFC 7517, section 5 says that
+// keys of a type the implementation does not understand should be ignored.
+//
+// The JWKS is decoded as before first. Only when that fails, the keys with a "kty" that go-jose
+// does not know are left out and the rest is decoded again. The original error is returned when
+// no key had to be left out, when the rest still fails to decode (a malformed key of a known
+// type), and when no key is left. Keys without a "kty", with a null or an empty one, entries that
+// are not objects, and documents that go-jose's JSON decoder rejects (it is case-sensitive and
+// does not accept duplicate members, unlike encoding/json) are kept, so they still make the
+// decoding fail.
+func decodeJWKS(body []byte) (*jose.JSONWebKeySet, error) {
+	var jwks jose.JSONWebKeySet
+	err := json.NewDecoder(bytes.NewReader(body)).Decode(&jwks)
+	if err == nil {
+		return &jwks, nil
+	}
+
+	filtered, skipped := withoutUnknownKeyTypes(body)
+	if !skipped {
+		return nil, err
+	}
+
+	var rest jose.JSONWebKeySet
+	if json.Unmarshal(filtered, &rest) != nil || len(rest.Keys) == 0 {
+		return nil, err
+	}
+
+	return &rest, nil
+}
+
+// withoutUnknownKeyTypes returns the JWKS without the keys whose "kty" is a non-empty string
+// that go-jose does not support, and whether it left any out. It reads the document with
+// go-jose's JSON decoder, the one jose.JSONWebKey uses, so that it sees the same members.
+func withoutUnknownKeyTypes(body []byte) ([]byte, bool) {
+	var document struct {
+		Keys []josejson.RawMessage `json:"keys"`
+	}
+	if josejson.Unmarshal(body, &document) != nil || document.Keys == nil {
+		return nil, false
+	}
+
+	kept := make([][]byte, 0, len(document.Keys))
+	skipped := false
+
+	for _, entry := range document.Keys {
+		var header struct {
+			Kty *string `json:"kty"`
+		}
+
+		if josejson.Unmarshal(entry, &header) == nil && header.Kty != nil &&
+			*header.Kty != "" && !supportedKeyTypes[*header.Kty] {
+			skipped = true
+
+			continue
+		}
+
+		kept = append(kept, entry)
+	}
+
+	if !skipped {
+		return nil, false
+	}
+
+	// Every entry was read from a valid document, so joining them cannot produce invalid JSON.
+	filtered := append([]byte(`{"keys":[`), bytes.Join(kept, []byte(","))...)
+
+	return append(filtered, `]}`...), true
 }
 
 // CachingProvider handles getting JWKS from the specified IssuerURL
