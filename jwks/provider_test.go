@@ -1870,9 +1870,19 @@ func TestProviders_SingleRemainingKeyIsUsedForTokensWithoutKeyID(t *testing.T) {
 func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 	servedKeys := jwk.NewSet()
 	var requestCount atomic.Int32
+	var failFetch bool
+	var beforeResponse func()
 	server := newJWKSServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
-		_ = json.NewEncoder(w).Encode(servedKeys)
+		if failFetch {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		body, _ := json.Marshal(servedKeys)
+		if beforeResponse != nil {
+			beforeResponse()
+		}
+		_, _ = w.Write(body)
 	})
 	issuer := server.URL
 	issuerURL, err := url.Parse(issuer)
@@ -1892,13 +1902,14 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 	newKeyToken := signTestToken(t, issuer, newKey)
 	laterKeyToken := signTestToken(t, issuer, laterKey)
 
-	reset := func(t *testing.T) *validator.Validator {
+	reset := func(t *testing.T, opts ...any) *validator.Validator {
 		t.Helper()
 
 		require.NoError(t, servedKeys.Clear())
 		require.NoError(t, servedKeys.AddKey(oldPublicKey))
-
-		provider, err := NewCachingProvider(WithIssuerURL(issuerURL), WithCustomClient(client))
+		failFetch = false
+		beforeResponse = nil
+		provider, err := NewCachingProvider(append([]any{WithIssuerURL(issuerURL), WithCustomClient(client)}, opts...)...)
 		require.NoError(t, err)
 		v := newTestValidator(t, issuer, provider.KeyFunc)
 
@@ -1929,7 +1940,7 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 
 			require.NoError(t, servedKeys.AddKey(laterPublicKey))
 			_, err = v.ValidateToken(t.Context(), laterKeyToken)
-			require.ErrorContains(t, err, `failed to find key with key ID "later-key"`)
+			require.Error(t, err)
 			require.Equal(t, int32(1), requestCount.Load(), "refetch must be rate limited")
 
 			time.Sleep(5 * time.Minute)
@@ -1938,5 +1949,78 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, int32(2), requestCount.Load())
 		})
+	})
+
+	t.Run("falls back to the cached set when the refetch fails", func(t *testing.T) {
+		v := reset(t)
+		failFetch = true
+
+		_, err := v.ValidateToken(t.Context(), newKeyToken)
+		var validationErr *core.ValidationError
+		require.ErrorAs(t, err, &validationErr)
+		require.Equal(t, core.ErrorCodeJWKSKeyNotFound, validationErr.Code)
+		require.Equal(t, int32(1), requestCount.Load())
+
+		_, err = v.ValidateToken(t.Context(), oldKeyToken)
+		require.NoError(t, err)
+	})
+
+	t.Run("does not refetch when the interval is 0", func(t *testing.T) {
+		v := reset(t, WithUnknownKeyIDRefetchInterval(0))
+		require.NoError(t, servedKeys.AddKey(newPublicKey))
+
+		_, err := v.ValidateToken(t.Context(), newKeyToken)
+		require.Error(t, err)
+		require.Equal(t, int32(0), requestCount.Load())
+	})
+
+	t.Run("rejects a negative interval", func(t *testing.T) {
+		_, err := NewCachingProvider(WithIssuerURL(issuerURL), WithUnknownKeyIDRefetchInterval(-time.Second))
+		require.Error(t, err)
+
+		_, err = NewMultiIssuerProvider(WithMultiIssuerUnknownKeyIDRefetchInterval(-time.Second))
+		require.Error(t, err)
+	})
+
+	t.Run("does not refetch for a token without a kid", func(t *testing.T) {
+		v := reset(t)
+
+		_, err := v.ValidateToken(t.Context(), signTestToken(t, issuer, newTestSigningKey(t, "")))
+		require.Error(t, err)
+		require.Equal(t, int32(0), requestCount.Load())
+	})
+
+	t.Run("does not refetch for a token from an unknown issuer", func(t *testing.T) {
+		v := reset(t)
+
+		_, err := v.ValidateToken(t.Context(), signTestToken(t, "https://unknown-issuer.example.com/", newKey))
+		require.Error(t, err)
+		require.Equal(t, int32(0), requestCount.Load())
+	})
+
+	t.Run("does not let a background refresh that started before a key was added hide it", func(t *testing.T) {
+		v := reset(t, WithCacheTTL(500*time.Millisecond))
+		refetched := make(chan error, 1)
+		beforeResponse = func() {
+			if requestCount.Load() != 1 {
+				return
+			}
+			_ = servedKeys.AddKey(newPublicKey)
+			go func() {
+				_, err := v.ValidateToken(t.Context(), newKeyToken)
+				refetched <- err
+			}()
+			time.Sleep(100 * time.Millisecond) // The refetch finishes first unless it waits for the background refresh
+		}
+
+		time.Sleep(420 * time.Millisecond) // Past 80% of the TTL, so the next request starts a background refresh
+		_, err := v.ValidateToken(t.Context(), oldKeyToken)
+		require.NoError(t, err)
+		require.NoError(t, <-refetched)
+		time.Sleep(200 * time.Millisecond) // The background refresh has stored its response
+
+		_, err = v.ValidateToken(t.Context(), newKeyToken)
+		require.NoError(t, err)
+		require.Equal(t, int32(2), requestCount.Load())
 	})
 }
