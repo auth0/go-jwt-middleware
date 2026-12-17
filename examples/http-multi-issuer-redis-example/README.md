@@ -17,7 +17,7 @@ This example demonstrates how to use the JWT middleware with multiple issuers (c
 
 ## Prerequisites
 
-- Go 1.23 or later
+- Go 1.26 or later
 - Redis server running on `localhost:6379` (or modify the connection string in the code)
 
 ## Running Redis

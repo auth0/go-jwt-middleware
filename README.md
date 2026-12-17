@@ -86,7 +86,7 @@ grpcServer := grpc.NewServer(
 The gRPC interceptor also supports Multiple Custom Domains (MCD) with `WithIssuers` or `WithIssuersResolver`, and automatic JWKS routing via `MultiIssuerProvider`. See the [gRPC integration docs](./integrations/grpc/doc.go) for details.
 
 ### 🎁 Type-Safe Claims with Generics
-Use Go 1.24+ generics for compile-time type safety:
+Use generics for compile-time type safety:
 
 ```go
 claims, err := jwtmiddleware.GetClaims[*validator.ValidatedClaims](r.Context())
@@ -123,7 +123,7 @@ jwtmiddleware.New(
 
 This library follows the [same support policy as Go](https://go.dev/doc/devel/release#policy). The last two major Go releases are actively supported and compatibility issues will be fixed.
 
-- **Go 1.24+**
+- **Go 1.26+**
 
 ### Installation
 
