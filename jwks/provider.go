@@ -16,10 +16,13 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/auth0/go-jwt-middleware/v3/internal/oidc"
 	"github.com/auth0/go-jwt-middleware/v3/validator"
 )
+
+const detachedFetchTimeout = 30 * time.Second
 
 // KeySet represents a set of JSON Web Keys.
 // This interface abstracts the underlying JWKS implementation.
@@ -252,6 +255,7 @@ type jwxCache struct {
 	cache                       map[string]*cachedJWKS
 	refreshTTL                  time.Duration
 	unknownKeyIDRefetchInterval time.Duration
+	unknownKeyIDRefetches       singleflight.Group // Keyed by JWKS URI
 }
 
 type cachedJWKS struct {
@@ -260,7 +264,7 @@ type cachedJWKS struct {
 	refreshAt               time.Time   // Proactive refresh threshold (80% of TTL)
 	refreshing              atomic.Bool // Prevents multiple background refreshes
 	fetchMu                 sync.Mutex  // Ensures only one fetch per URI at a time
-	lastUnknownKeyIDRefetch time.Time   // Guarded by fetchMu
+	lastUnknownKeyIDRefetch time.Time   // Guarded by cacheMu
 }
 
 func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
@@ -284,7 +288,7 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 
 		if keyID, ok := validator.KeyIDFromContext(ctx); ok && c.unknownKeyIDRefetchInterval > 0 {
 			if _, found := result.LookupKeyID(keyID); !found {
-				return c.refetchForUnknownKeyID(ctx, jwksURI, cached, keyID), nil
+				return c.refetchForUnknownKeyID(ctx, jwksURI, cached, keyID)
 			}
 		}
 
@@ -335,34 +339,58 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 }
 
 // refetchForUnknownKeyID refetches the JWKS when a token's kid is not in the cached set, so that
-// a key added by the issuer is picked up before the cache expires. The attempt is rate limited per
-// JWKS URI and recorded even when it fails, so that a struggling IdP is not hit repeatedly. On
-// failure, the cached set is served.
-func (c *jwxCache) refetchForUnknownKeyID(ctx context.Context, jwksURI string, cached *cachedJWKS, keyID string) jwk.Set {
+// a key added by the issuer is picked up before the cache expires. Concurrent requests share one
+// refetch, which is detached from their cancellation so that it always completes and lands in the
+// cache. The refetch is rate limited per JWKS URI and recorded even when it fails, so that a
+// struggling IdP is not hit repeatedly. A rate limited request, or a failed refetch, is served the
+// cached set.
+func (c *jwxCache) refetchForUnknownKeyID(ctx context.Context, jwksURI string, cached *cachedJWKS, keyID string) (jwk.Set, error) {
+	c.cacheMu.RLock()
+	rateLimited := time.Since(cached.lastUnknownKeyIDRefetch) < c.unknownKeyIDRefetchInterval
+	c.cacheMu.RUnlock()
+
+	if !rateLimited {
+		refetched := c.unknownKeyIDRefetches.DoChan(jwksURI, func() (any, error) {
+			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedFetchTimeout)
+			defer cancel()
+
+			c.refetchUnderFetchLock(fetchCtx, jwksURI, cached, keyID)
+			return nil, nil
+		})
+
+		select {
+		case <-refetched:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("could not refetch JWKS: %w", ctx.Err())
+		}
+	}
+
+	c.cacheMu.RLock()
+	defer c.cacheMu.RUnlock()
+
+	return cached.set, nil
+}
+
+func (c *jwxCache) refetchUnderFetchLock(ctx context.Context, jwksURI string, cached *cachedJWKS, keyID string) {
 	cached.fetchMu.Lock()
 	defer cached.fetchMu.Unlock()
 
 	c.cacheMu.RLock()
-	current := cached.set
-	c.cacheMu.RUnlock()
-
-	_, found := current.LookupKeyID(keyID)
-	if found {
-		return current
-	}
+	_, alreadyCached := cached.set.LookupKeyID(keyID)
 	rateLimited := time.Since(cached.lastUnknownKeyIDRefetch) < c.unknownKeyIDRefetchInterval
-	if rateLimited {
-		return current
+	c.cacheMu.RUnlock()
+	if alreadyCached || rateLimited {
+		return
 	}
-	cached.lastUnknownKeyIDRefetch = time.Now()
 
 	set, cacheTTL, err := c.fetchWithCacheControl(ctx, jwksURI)
-	if err != nil {
-		return current
+	if err == nil {
+		c.store(cached, set, cacheTTL, time.Now())
 	}
-	c.store(cached, set, cacheTTL, time.Now())
 
-	return set
+	c.cacheMu.Lock()
+	cached.lastUnknownKeyIDRefetch = time.Now()
+	c.cacheMu.Unlock()
 }
 
 // store caches the set, respecting Cache-Control max-age from the JWKS endpoint.
@@ -488,7 +516,7 @@ func (c *jwxCache) backgroundRefresh(ctx context.Context, jwksURI string, cached
 
 	// Bound the background refresh with its own timeout. ctx is detached from the
 	// request's cancellation by the caller, so only this timeout applies.
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, detachedFetchTimeout)
 	defer cancel()
 
 	// Fetch fresh JWKS
