@@ -1940,7 +1940,7 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 
 			require.NoError(t, servedKeys.AddKey(laterPublicKey))
 			_, err = v.ValidateToken(t.Context(), laterKeyToken)
-			require.Error(t, err)
+			require.ErrorContains(t, err, `failed to find key with key ID "later-key"`)
 			require.Equal(t, int32(1), requestCount.Load(), "refetch must be rate limited")
 
 			time.Sleep(5 * time.Minute)
@@ -1956,9 +1956,7 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 		failFetch = true
 
 		_, err := v.ValidateToken(t.Context(), newKeyToken)
-		var validationErr *core.ValidationError
-		require.ErrorAs(t, err, &validationErr)
-		require.Equal(t, core.ErrorCodeJWKSKeyNotFound, validationErr.Code)
+		require.ErrorContains(t, err, `failed to find key with key ID "new-key"`)
 		require.Equal(t, int32(1), requestCount.Load())
 
 		_, err = v.ValidateToken(t.Context(), oldKeyToken)
@@ -1970,16 +1968,16 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 		require.NoError(t, servedKeys.AddKey(newPublicKey))
 
 		_, err := v.ValidateToken(t.Context(), newKeyToken)
-		require.Error(t, err)
+		require.ErrorContains(t, err, `failed to find key with key ID "new-key"`)
 		require.Equal(t, int32(0), requestCount.Load())
 	})
 
 	t.Run("rejects a negative interval", func(t *testing.T) {
 		_, err := NewCachingProvider(WithIssuerURL(issuerURL), WithUnknownKeyIDRefetchInterval(-time.Second))
-		require.Error(t, err)
+		require.ErrorContains(t, err, "unknown key ID refetch interval cannot be negative")
 
 		_, err = NewMultiIssuerProvider(WithMultiIssuerUnknownKeyIDRefetchInterval(-time.Second))
-		require.Error(t, err)
+		require.ErrorContains(t, err, "unknown key ID refetch interval cannot be negative")
 	})
 
 	t.Run("does not refetch for a token without a kid", func(t *testing.T) {
@@ -1994,7 +1992,7 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 		v := reset(t)
 
 		_, err := v.ValidateToken(t.Context(), signTestToken(t, "https://unknown-issuer.example.com/", newKey))
-		require.Error(t, err)
+		require.ErrorContains(t, err, "does not match any expected issuer")
 		require.Equal(t, int32(0), requestCount.Load())
 	})
 
