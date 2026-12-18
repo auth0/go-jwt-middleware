@@ -39,6 +39,19 @@ func TestNewMultiIssuerProvider(t *testing.T) {
 		assert.Equal(t, 10*time.Minute, provider.cacheTTL)
 	})
 
+	t.Run("forwards the unknown kid refetch interval to each issuer", func(t *testing.T) {
+		provider, err := NewMultiIssuerProvider(
+			WithMultiIssuerUnknownKeyIDRefetchInterval(7 * time.Minute),
+		)
+		require.NoError(t, err)
+
+		for _, issuer := range []string{"https://a.example.com/", "https://b.example.com/"} {
+			entry, err := provider.getOrCreateProvider(issuer)
+			require.NoError(t, err)
+			require.Equal(t, 7*time.Minute, entry.provider.cache.(*jwxCache).unknownKeyIDRefetchInterval)
+		}
+	})
+
 	t.Run("creates provider with custom HTTP client", func(t *testing.T) {
 		customClient := &http.Client{Timeout: 5 * time.Second}
 		provider, err := NewMultiIssuerProvider(

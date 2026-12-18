@@ -24,6 +24,7 @@ type contextKey int
 const (
 	// issuerContextKey is the context key for storing the issuer.
 	issuerContextKey contextKey = iota
+	keyIDContextKey
 )
 
 // IssuerFromContext extracts the issuer from the context.
@@ -39,12 +40,27 @@ func IssuerFromContext(ctx context.Context) (string, bool) {
 	return issuer, ok
 }
 
+// KeyIDFromContext extracts the unverified kid header of the token being validated.
+// It is set only after the issuer has been validated, so that a JWKS provider can
+// refetch its key set when the kid is unknown.
+func KeyIDFromContext(ctx context.Context) (string, bool) {
+	keyID, ok := ctx.Value(keyIDContextKey).(string)
+	return keyID, ok
+}
+
 // SetIssuerInContext stores the issuer in the context.
 // This is primarily used for testing purposes. In production, the issuer is automatically
 // set by ValidateToken before issuer validation, so that dynamic issuer resolvers
 // (configured via WithIssuersResolver) have access to the unverified iss claim.
 func SetIssuerInContext(ctx context.Context, issuer string) context.Context {
 	return context.WithValue(ctx, issuerContextKey, issuer)
+}
+
+// SetKeyIDInContext stores the kid in the context.
+// This is primarily used for testing purposes. In production, the kid is automatically
+// set by ValidateToken after issuer validation.
+func SetKeyIDInContext(ctx context.Context, keyID string) context.Context {
+	return context.WithValue(ctx, keyIDContextKey, keyID)
 }
 
 // Signature algorithms
@@ -253,6 +269,9 @@ func (v *Validator) ValidateToken(ctx context.Context, tokenString string) (any,
 	// Step 3: Validate issuer BEFORE fetching JWKS (security: prevents SSRF)
 	if err := v.validateIssuerWithResolver(ctx, issuer); err != nil {
 		return nil, core.NewValidationError(core.ErrorCodeInvalidIssuer, "issuer validation failed", err)
+	}
+	if keyID, ok := sigs[0].ProtectedHeaders().KeyID(); ok && keyID != "" {
+		ctx = SetKeyIDInContext(ctx, keyID)
 	}
 
 	// Step 4: Get the verification key (now safe to fetch from validated issuer)

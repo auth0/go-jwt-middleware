@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Added**
+- feat(jwks): refetch the JWKS when a token's `kid` is not in the cache [\#470](https://github.com/auth0/go-jwt-middleware/issues/470) ([noamcohen97](https://github.com/noamcohen97))
+
 ## [v3.4.1](https://github.com/auth0/go-jwt-middleware/tree/v3.4.1) (2026-12-08)
 [Full Changelog](https://github.com/auth0/go-jwt-middleware/compare/v3.4.0...v3.4.1)
 

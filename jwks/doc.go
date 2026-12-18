@@ -26,6 +26,7 @@ CachingProvider: Production-ready with intelligent caching
   - Caches JWKS with configurable TTL (default: 15 minutes)
   - Thread-safe with proper locking
   - Proactive background refresh at 80% TTL
+  - Refetches when a token's kid is not cached, rate limited by WithUnknownKeyIDRefetchInterval (default: 5 minutes, 0 turns it off)
   - OIDC discovery cached after first successful fetch (retries on transient failure)
   - Use for: Single issuer production applications
 
