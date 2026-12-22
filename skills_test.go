@@ -67,7 +67,11 @@ func TestSkills_FrontmatterAndVersion(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join("skills", skill, "SKILL.md"))
 			require.NoError(t, err)
 
-			match := skillFrontmatter.FindStringSubmatch(string(raw))
+			// Windows checkouts convert LF to CRLF (core.autocrlf), which the
+			// regexes below do not expect.
+			content := strings.ReplaceAll(string(raw), "\r\n", "\n")
+
+			match := skillFrontmatter.FindStringSubmatch(content)
 			require.NotNil(t, match, "SKILL.md must start with frontmatter")
 			frontmatter := match[1]
 
