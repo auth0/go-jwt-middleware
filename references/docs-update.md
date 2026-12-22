@@ -7,6 +7,7 @@
 | `README.md` | Installation, quick-start, usage, configuration, error handling, examples index | present |
 | `examples/` | Runnable sample apps: echo, gin, iris, grpc, DPoP variants, multi-issuer, dynamic issuer | present |
 | `EXAMPLES.md` | Standalone inline code samples | ❌ missing |
+| `skills/<feature>/SKILL.md` | Agent guidance per feature (`mfa`, `organizations`): minimum version, the working call sequence, gotchas | present |
 
 ## Code-to-Docs Mapping (library)
 
@@ -18,6 +19,10 @@
 | Go version requirement or module path changed | `README.md` (Getting Started / Installation) |
 | New framework integration added | `README.md` (examples section) + new app under `examples/` |
 | Error type or `WWW-Authenticate` format changed | `README.md` (Error Handling section) |
+| Behaviour, API, option, default, or error of a feature that has a skill | `skills/<feature>/SKILL.md`: code sample, Gotchas, and the **Minimum version** line (the release the change ships in) |
+| API of a feature that has a skill removed, renamed, or deprecated | `skills/<feature>/SKILL.md`: remove or replace every mention; a skill must never describe an API that no longer exists |
+
+Skills: edit only the affected `skills/<feature>/SKILL.md`. Skip it when the change doesn't alter how the feature is used (refactors, internal fixes, tests). Don't edit `metadata.library_version` in a feature PR: it tracks the released version, and keeping it in step belongs to the release/packaging work (`.shiprc` doesn't bump skills yet).
 
 > When you touch code that maps to a doc above, update that doc **in the same PR** — do not defer.
 
