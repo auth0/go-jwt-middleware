@@ -30,6 +30,7 @@ go-jwt-middleware/
 │   └── multi_issuer_provider.go
 ├── internal/oidc/         # OIDC discovery endpoint parsing (unexported)
 ├── integrations/grpc/     # gRPC unary/stream interceptors + extractors
+├── skills/                # Agent skills, one folder per feature (e.g. mfa, organizations), each with a SKILL.md
 └── examples/              # Runnable example apps (echo, gin, iris, grpc, DPoP variants, …)
 ```
 
@@ -46,6 +47,7 @@ go-jwt-middleware/
 - Add a `doc.go` to any new package following the existing pattern.
 - Use the functional options pattern — `New(opts ...Option)` with `WithXxx(value)` options — for new constructors that take multiple optional configuration parameters. Constructors with only required arguments can take them as plain parameters.
 - Update `README.md` and any affected `examples/` apps in the same PR when changing the public API, configuration options, or supported integration patterns.
+- Update the matching `skills/<feature>/SKILL.md` in the same PR when a change alters how a feature that has a skill behaves or is used (API, options, defaults, errors, minimum version) — see [references/docs-update.md](references/docs-update.md).
 
 ### ⚠️ Ask First
 
@@ -114,4 +116,4 @@ See [references/pitfalls.md](references/pitfalls.md) for the top Go and library-
 
 ## Docs Update Rules
 
-See [references/docs-update.md](references/docs-update.md) for the full code-to-docs mapping and tracked-docs inventory.
+See [references/docs-update.md](references/docs-update.md) for the full code-to-docs mapping and tracked-docs inventory, including `skills/`.
