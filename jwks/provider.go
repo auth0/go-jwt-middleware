@@ -346,10 +346,11 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 // cached set.
 func (c *jwxCache) refetchForUnknownKeyID(ctx context.Context, jwksURI string, cached *cachedJWKS, keyID string) (jwk.Set, error) {
 	c.cacheMu.RLock()
+	_, alreadyCached := cached.set.LookupKeyID(keyID)
 	rateLimited := time.Since(cached.lastUnknownKeyIDRefetch) < c.unknownKeyIDRefetchInterval
 	c.cacheMu.RUnlock()
 
-	if !rateLimited {
+	if !alreadyCached && !rateLimited {
 		refetched := c.unknownKeyIDRefetches.DoChan(jwksURI, func() (any, error) {
 			c.refetchUnderFetchLock(context.WithoutCancel(ctx), jwksURI, cached, keyID)
 			return nil, nil
