@@ -1953,11 +1953,17 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 
 	t.Run("falls back to the cached set when the refetch fails", func(t *testing.T) {
 		v := reset(t)
+		require.NoError(t, servedKeys.AddKey(newPublicKey))
 		failFetch = true
 
 		_, err := v.ValidateToken(t.Context(), newKeyToken)
 		require.ErrorContains(t, err, `failed to find key with key ID "new-key"`)
 		require.Equal(t, int32(1), requestCount.Load())
+
+		failFetch = false
+		_, err = v.ValidateToken(t.Context(), newKeyToken)
+		require.ErrorContains(t, err, `failed to find key with key ID "new-key"`)
+		require.Equal(t, int32(1), requestCount.Load(), "the failed refetch must count toward the rate limit")
 
 		_, err = v.ValidateToken(t.Context(), oldKeyToken)
 		require.NoError(t, err)
