@@ -286,7 +286,7 @@ func (c *jwxCache) Get(ctx context.Context, jwksURI string) (KeySet, error) {
 			go c.backgroundRefresh(context.WithoutCancel(ctx), jwksURI, cached)
 		}
 
-		if keyID, ok := validator.KeyIDFromContext(ctx); ok && c.unknownKeyIDRefetchInterval > 0 {
+		if keyID, ok := validator.KeyIDFromContext(ctx); ok && keyID != "" && c.unknownKeyIDRefetchInterval > 0 {
 			if _, found := result.LookupKeyID(keyID); !found {
 				return c.refetchForUnknownKeyID(ctx, jwksURI, cached, keyID)
 			}
