@@ -351,10 +351,7 @@ func (c *jwxCache) refetchForUnknownKeyID(ctx context.Context, jwksURI string, c
 
 	if !rateLimited {
 		refetched := c.unknownKeyIDRefetches.DoChan(jwksURI, func() (any, error) {
-			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedFetchTimeout)
-			defer cancel()
-
-			c.refetchUnderFetchLock(fetchCtx, jwksURI, cached, keyID)
+			c.refetchUnderFetchLock(context.WithoutCancel(ctx), jwksURI, cached, keyID)
 			return nil, nil
 		})
 
@@ -382,6 +379,9 @@ func (c *jwxCache) refetchUnderFetchLock(ctx context.Context, jwksURI string, ca
 	if alreadyCached || rateLimited {
 		return
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, detachedFetchTimeout)
+	defer cancel()
 
 	set, cacheTTL, err := c.fetchWithCacheControl(ctx, jwksURI)
 	if err == nil {
