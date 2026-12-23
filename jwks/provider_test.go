@@ -18,6 +18,7 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1570,7 +1571,7 @@ func newTestValidator(t *testing.T, issuer string, keyFunc func(context.Context)
 	return v
 }
 
-func signTestToken(t *testing.T, issuer string, signingKey jwk.Key) string {
+func signTestToken(t *testing.T, issuer string, signingKey jwk.Key, signOptions ...jwt.Option) string {
 	t.Helper()
 
 	token, err := jwt.NewBuilder().
@@ -1580,7 +1581,7 @@ func signTestToken(t *testing.T, issuer string, signingKey jwk.Key) string {
 		Expiration(time.Now().Add(time.Hour)).
 		Build()
 	require.NoError(t, err)
-	signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), signingKey))
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.RS256(), signingKey, signOptions...))
 	require.NoError(t, err)
 
 	return string(signed)
@@ -2035,10 +2036,15 @@ func TestCachingProvider_RefetchesJWKSOnUnknownKeyID(t *testing.T) {
 		require.ErrorContains(t, err, "unknown key ID refetch interval cannot be negative")
 	})
 
-	t.Run("does not refetch for a token without a kid", func(t *testing.T) {
+	t.Run("does not refetch for a token without a kid or with an empty one", func(t *testing.T) {
 		v := reset(t)
+		signingKey := newTestSigningKey(t, "")
+		emptyKeyIDHeaders := jws.NewHeaders()
+		require.NoError(t, emptyKeyIDHeaders.Set(jws.KeyIDKey, ""))
 
-		_, err := v.ValidateToken(t.Context(), signTestToken(t, issuer, newTestSigningKey(t, "")))
+		_, err := v.ValidateToken(t.Context(), signTestToken(t, issuer, signingKey))
+		require.Error(t, err)
+		_, err = v.ValidateToken(t.Context(), signTestToken(t, issuer, signingKey, jws.WithProtectedHeaders(emptyKeyIDHeaders)))
 		require.Error(t, err)
 		require.Equal(t, int32(0), requestCount.Load())
 	})
