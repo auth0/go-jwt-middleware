@@ -760,6 +760,7 @@ jwtValidator, err := validator.New(
 | `WithMultiIssuerHTTPClient` | Custom HTTP client for JWKS fetching | 30s timeout |
 | `WithMultiIssuerCache` | Custom cache implementation (e.g., Redis) | In-memory |
 | `WithMaxProviders` | Maximum issuer providers to cache | 100 |
+| `WithMultiIssuerUnknownKeyIDRefetchInterval` | Minimum interval between JWKS refetches triggered by a token `kid` that is not cached (0 turns it off) | 5 minutes |
 
 #### Large-Scale Setups (100+ Issuers)
 
