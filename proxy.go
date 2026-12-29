@@ -298,13 +298,16 @@ func parseForwardedHeader(forwarded string) (scheme, host string) {
 	parts := strings.Split(entry, ";")
 
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, "proto=") {
-			scheme = strings.TrimPrefix(part, "proto=")
-			scheme = strings.Trim(scheme, `"`) // Remove quotes if present
-		} else if strings.HasPrefix(part, "host=") {
-			host = strings.TrimPrefix(part, "host=")
-			host = strings.Trim(host, `"`) // Remove quotes if present
+		key, val, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		// RFC 7239 Section 4: parameter names are case-insensitive.
+		switch {
+		case strings.EqualFold(key, "proto"):
+			scheme = strings.Trim(val, `"`) // Remove quotes if present
+		case strings.EqualFold(key, "host"):
+			host = strings.Trim(val, `"`) // Remove quotes if present
 		}
 	}
 
