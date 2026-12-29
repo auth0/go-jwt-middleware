@@ -624,3 +624,41 @@ func TestReconstructRequestURL_RejectsDelimitersInForwardedValues(t *testing.T) 
 		})
 	}
 }
+
+func TestParseForwardedHeaderCaseInsensitive(t *testing.T) {
+	tests := []struct {
+		name           string
+		header         string
+		expectedScheme string
+		expectedHost   string
+	}{
+		{
+			name:           "mixed-case Proto and Host parameters per RFC 7239",
+			header:         "For=192.0.2.60;Proto=https;Host=api.example.com",
+			expectedScheme: "https",
+			expectedHost:   "api.example.com",
+		},
+		{
+			name:           "uppercase PROTO and HOST with quoted host",
+			header:         `FOR=192.0.2.60;PROTO=HTTPS;HOST="api.example.com:8443"`,
+			expectedScheme: "HTTPS",
+			expectedHost:   "api.example.com:8443",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scheme, host := parseForwardedHeader(tt.header)
+			assert.Equal(t, tt.expectedScheme, scheme)
+			assert.Equal(t, tt.expectedHost, host)
+		})
+	}
+
+	t.Run("reconstructRequestURL honors mixed-case Forwarded parameters", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://backend:8080/api/resource", nil)
+		req.Header.Set("Forwarded", "For=192.0.2.60;Proto=https;Host=api.example.com:443")
+
+		got := reconstructRequestURL(req, &TrustedProxyConfig{TrustForwarded: true}, nil)
+		assert.Equal(t, "https://api.example.com/api/resource", got)
+	})
+}
